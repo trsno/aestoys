@@ -197,7 +197,13 @@ internal sealed class AltTabController : IDisposable
                     ShowOverlay();
                     break;
                 case 1: Move(1); break;
-                case 2: _active = false; Cancel(); break;
+                case 2:
+                    // Close the way a real Alt release does (Commit), picking the window that already
+                    // has focus so the demo doesn't change it; Cancel when it isn't in the list.
+                    _active = false;
+                    int fg = _items.FindIndex(i => i.Hwnd == Native.GetForegroundWindow());
+                    if (fg >= 0) { _index = fg; Perf.Log("demo: commit"); Commit(); } else Cancel();
+                    break;
             }
         };
         timer.Start();

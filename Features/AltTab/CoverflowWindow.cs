@@ -70,6 +70,12 @@ internal sealed class CoverflowWindow : Window, ISwitcherView
     private readonly Image _overlayIcon = new() { HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, IsHitTestVisible = false };
 
     private readonly List<Node> _nodes = new();
+
+    // Accent-coloured border around the selected window, with a gap between it and the window.
+    private const double FrameThickness = 3, FrameGap = 7;   // on screen, in DIPs
+    private readonly ModelVisual3D _frame = new();
+    private Node? _frameOwner;
+    private Color _accent = Color.FromRgb(0x4C, 0xC2, 0xFF);
     private readonly Random _rng = new();
     private IntPtr _hwnd;
     private int _selected;
@@ -186,6 +192,7 @@ internal sealed class CoverflowWindow : Window, ISwitcherView
         _overlayIcon.Margin = new Thickness(0, 2 * S.VerticalOffset, 0, 0);
 
         WindowCapture.Prune();
+        _accent = Accent();
         foreach (var item in items) _nodes.Add(CreateNode(item));
 
         _selected = index < 0 ? 0 : index;
@@ -274,6 +281,7 @@ internal sealed class CoverflowWindow : Window, ISwitcherView
 
     private void ClearScene()
     {
+        DetachFrame();
         _scene.Children.Clear();
         _nodes.Clear();
         _title.Text = string.Empty;
@@ -322,10 +330,10 @@ internal sealed class CoverflowWindow : Window, ISwitcherView
         group.Children.Add(scale);
         group.Children.Add(new RotateTransform3D(rot));
         group.Children.Add(pos);
-        var model = new GeometryModel3D(mesh, material) { BackMaterial = material, Transform = group };
+        var model = new GeometryModel3D(mesh, material) { BackMaterial = material };
         return new Node
         {
-            Item = item, Visual = new ModelVisual3D { Content = model }, Brush = brush, Model = model,
+            Item = item, Visual = new ModelVisual3D { Content = model, Transform = group }, Brush = brush, Model = model,
             PivotShift = pivot, ScaleT = scale, Rotation = rot, Position = pos, W = w, H = h,
         };
     }
@@ -352,11 +360,61 @@ internal sealed class CoverflowWindow : Window, ISwitcherView
             n.To = to;
             n.Duration = Math.Max(0.01, S.AnimationTime) * (S.RandomizeAnimationTimes ? 0.5 + _rng.NextDouble() * 0.5 : 1);
         }
+        _settled = false;
         _animStart = 0;   // the clock starts on the next frame, so a slow layout can't eat into the animation
         StartAnimation();
+        AttachFrame();
         Apply(0);
         SortScene();
     }
+
+    private static Color Accent()
+    {
+        if (Microsoft.Win32.Registry.GetValue(@"HKEY_CURRENT_USER\Software\Microsoft\Windows\DWM", "AccentColor", null) is int abgr)
+            return Color.FromRgb((byte)(abgr & 0xFF), (byte)((abgr >> 8) & 0xFF), (byte)((abgr >> 16) & 0xFF));
+        return Color.FromRgb(0x4C, 0xC2, 0xFF);
+    }
+
+    private void DetachFrame()
+    {
+        _frameOwner?.Visual.Children.Remove(_frame);
+        _frameOwner = null;
+    }
+
+    /// <summary>
+    /// Puts the border on the selected window. It is a child of that window's visual, so it moves
+    /// with it; its size is worked out from the scale the window ends up at, so the line and the
+    /// gap come out at a fixed on-screen width.
+    /// </summary>
+    private void AttachFrame()
+    {
+        DetachFrame();
+        if (_selected < 0 || _selected >= _nodes.Count) return;
+        var n = _nodes[_selected];
+        double s = Math.Max(0.01, n.To.Scale);
+        double t = FrameThickness / s, g = (FrameGap + FrameThickness) / s;
+        double fw = n.W + 2 * g, fh = n.H + 2 * g;
+        double corner = Math.Max(8, Math.Min(n.W, n.H) * 0.02) + FrameGap / s;
+
+        var mesh = new MeshGeometry3D
+        {
+            Positions = new Point3DCollection { new(-fw / 2, -fh / 2, -1), new(fw / 2, -fh / 2, -1), new(fw / 2, fh / 2, -1), new(-fw / 2, fh / 2, -1) },
+            TextureCoordinates = new PointCollection { new(0, 1), new(1, 1), new(1, 0), new(0, 0) },
+            TriangleIndices = new Int32Collection { 0, 1, 2, 0, 2, 3 },
+        };
+        mesh.Freeze();
+        var pen = new Pen(new SolidColorBrush(_accent), t);
+        pen.Freeze();
+        var drawing = new GeometryDrawing(null, pen, new RectangleGeometry(new Rect(t / 2, t / 2, fw - t, fh - t), corner, corner));
+        var brush = new DrawingBrush(drawing) { Viewbox = new Rect(0, 0, fw, fh), ViewboxUnits = BrushMappingMode.Absolute, Stretch = Stretch.Fill };
+        var material = new DiffuseMaterial(brush);
+        _frame.Content = new GeometryModel3D(mesh, material) { BackMaterial = material };
+        _frameBrush = brush;
+        n.Visual.Children.Add(_frame);
+        _frameOwner = n;
+    }
+
+    private DrawingBrush? _frameBrush;
 
     /// <summary>
     /// WPF draws 3D models in the order they were added and doesn't sort transparent ones, so the
@@ -512,8 +570,10 @@ internal sealed class CoverflowWindow : Window, ISwitcherView
         if (_debugFrames > 0) { _debugFrames--; LogState("frame"); }
         if (_uncloakIn > 0 && --_uncloakIn == 0) Cloak(false);
 
-        // One new snapshot per frame: each one is a texture upload of a few MB.
-        if (_textures.Count > 0)
+        // New snapshots wait until the windows stop moving (an upload of a few MB can stall a frame
+        // by 50-80 ms on integrated graphics, which shows as a hitch mid-animation), then go in
+        // one per frame. The last snapshot from the cache covers the wait.
+        if (_textures.Count > 0 && _settled)
         {
             var (node, bmp) = _textures.Dequeue();
             node.Brush.ImageSource = bmp;
@@ -522,11 +582,13 @@ internal sealed class CoverflowWindow : Window, ISwitcherView
         // The opening animation starts once the window is actually on screen.
         if (_animStart == 0 && _uncloakIn == 0) _animStart = now;
         bool done = Apply(_animStart == 0 ? 0 : System.Diagnostics.Stopwatch.GetElapsedTime(_animStart).TotalSeconds);
+        _settled = done && _uncloakIn == 0;
         if (done && _uncloakIn == 0 && _textures.Count == 0) StopAnimation();
     }
 
     private readonly Queue<(Node node, BitmapSource bmp)> _textures = new();
     private int _uncloakIn;
+    private bool _settled;
     private TimeSpan _lastRenderingTime;
 
     private long _lastFrame;
@@ -537,7 +599,8 @@ internal sealed class CoverflowWindow : Window, ISwitcherView
         if (!Perf.Enabled || _hwnd == IntPtr.Zero) return;
         Native.GetWindowRect(_hwnd, out var r);
         double dpi = VisualTreeHelper.GetDpi(this).PixelsPerDip;
-        Perf.Log($"  {tag}: rect {r.Left},{r.Top} {r.Width}x{r.Height} wpfDpi {dpi} size {Width:0}x{Height:0} actual {ActualWidth:0}x{ActualHeight:0} vis {IsVisible} op {Opacity}");
+        Native.DwmGetWindowAttribute(_hwnd, Native.DWMWA_CLOAKED, out int cloaked, 4);
+        Perf.Log($"  {tag}: cloaked {cloaked} rect {r.Left},{r.Top} {r.Width}x{r.Height} wpfDpi {dpi} size {Width:0}x{Height:0} actual {ActualWidth:0}x{ActualHeight:0} vis {IsVisible} op {Opacity}");
     }
     private int _frames, _slowFrames;
     private double _maxFrame;
@@ -570,6 +633,7 @@ internal sealed class CoverflowWindow : Window, ISwitcherView
             else if (!visible && n.InScene) { _scene.Children.Remove(n.Visual); n.InScene = false; }
         }
         if (resort) SortScene();
+        if (_frameOwner is not null && _frameBrush is not null) _frameBrush.Opacity = _frameOwner.Brush.Opacity;
         return done;
     }
 
@@ -608,7 +672,7 @@ internal sealed class CoverflowWindow : Window, ISwitcherView
         var hit = VisualTreeHelper.HitTest(_viewport, e.GetPosition(_viewport)) as RayMeshGeometry3DHitTestResult;
         if (hit is not null)
         {
-            int idx = _nodes.FindIndex(n => n.Visual == hit.VisualHit);
+            int idx = hit.VisualHit == _frame ? _selected : _nodes.FindIndex(n => n.Visual == hit.VisualHit);
             if (idx >= 0) { ItemClicked?.Invoke(idx); return; }
         }
         CancelRequested?.Invoke();

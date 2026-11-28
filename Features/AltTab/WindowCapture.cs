@@ -67,7 +67,9 @@ internal static class WindowCapture
 
         try
         {
-            using var full = new Bitmap(wr.Width, wr.Height, PixelFormat.Format32bppRgb);
+            // A window drawn bigger than it shows (DPI above the monitor's) needs the bigger buffer.
+            double grow = Math.Max(1, unscale);
+            using var full = new Bitmap((int)Math.Ceiling(wr.Width * grow), (int)Math.Ceiling(wr.Height * grow), PixelFormat.Format32bppRgb);
             using (var g = Graphics.FromImage(full))
             {
                 IntPtr hdc = g.GetHdc();
