@@ -45,6 +45,48 @@ internal static class TrayMenuStyle
         Style(menu, renderer);
     }
 
+    /// <summary>
+    /// A drop-down keeps the DPI of the monitor it was last shown on and only takes the new one once
+    /// it is on screen. Windows then rescales the rows but not the fixed window size, so the rows
+    /// overflowed and scroll arrows showed. Measure again at the new DPI and resize the window,
+    /// keeping the edge it opened from in place.
+    /// </summary>
+    private sealed class DpiWatch : NativeWindow
+    {
+        private const int WM_DPICHANGED = 0x02E0;
+        private readonly ToolStripDropDownMenu _menu;
+        private readonly Renderer _r;
+
+        public DpiWatch(ToolStripDropDownMenu menu, Renderer r)
+        {
+            _menu = menu; _r = r;
+            AssignHandle(menu.Handle);
+            menu.HandleDestroyed += (_, _) => ReleaseHandle();
+        }
+
+        protected override void WndProc(ref Message m)
+        {
+            base.WndProc(ref m);
+            if (m.Msg == WM_DPICHANGED) _menu.BeginInvoke(Refit);
+        }
+
+        private void Refit()
+        {
+            if (!_menu.Visible) return;
+            var before = _menu.Bounds;
+            Style(_menu, _r);
+            var size = _menu.Size;   // what Style wants; an open drop-down ignores it, so move the window
+            var area = System.Windows.Forms.Screen.FromRectangle(before).WorkingArea;
+            bool upward = before.Top + before.Height / 2 > area.Top + area.Height / 2;   // opened above the pointer/taskbar
+            int y = upward ? before.Bottom - size.Height : before.Top;
+            int x = Math.Min(before.Left, area.Right - size.Width);
+            y = Math.Clamp(y, area.Top, Math.Max(area.Top, area.Bottom - size.Height));
+            SetWindowPos(_menu.Handle, IntPtr.Zero, x, y, size.Width, size.Height, 0x0004 | 0x0010);   // NOZORDER | NOACTIVATE
+            _menu.PerformLayout();
+            _menu.Invalidate();
+        }
+    }
+
     private static bool Badge(ToolStripItem item) => item is ToolStripMenuItem { Checked: true } && item.Tag is string;
 
     /// <summary>Sizes every row of a menu and its submenus (call again after items change).</summary>
@@ -54,13 +96,13 @@ internal static class TrayMenuStyle
         menu.Renderer = r;
         menu.ShowCheckMargin = false;
         menu.ShowImageMargin = false;
-        menu.Font = r.Font;
+        menu.Font = r.FontFor(menu.DeviceDpi);
         menu.BackColor = r.Back;
         if (menu.Tag is not true)
         {
             menu.Tag = true;
-            menu.HandleCreated += (_, _) => Round(menu, r);
-            if (menu.IsHandleCreated) Round(menu, r);
+            menu.HandleCreated += (_, _) => { Round(menu, r); _ = new DpiWatch(menu, r); };
+            if (menu.IsHandleCreated) { Round(menu, r); _ = new DpiWatch(menu, r); }
         }
         else if (menu.IsHandleCreated) Round(menu, r);
 
@@ -69,7 +111,7 @@ internal static class TrayMenuStyle
         foreach (ToolStripItem item in menu.Items)
         {
             if (item is ToolStripSeparator || !item.Available) continue;
-            int w = D(TextX) + TextRenderer.MeasureText(item.Text ?? "", r.Font).Width;
+            int w = D(TextX) + TextRenderer.MeasureText(item.Text ?? "", r.FontFor(menu.DeviceDpi)).Width;
             if (Badge(item)) w += D(10) + r.BadgeWidth(menu);
             w += item is ToolStripMenuItem { HasDropDownItems: true } ? D(ChevronCol) : D(RightPad);
             width = Math.Max(width, w + D(Inset));
@@ -136,13 +178,24 @@ internal static class TrayMenuStyle
     private sealed class Renderer : ToolStripRenderer
     {
         public Color Back, Fore, Dim, Hover, Line, Border, Accent, BadgeFill;
-        public readonly Font Font = new("Segoe UI", 9f);
-        private readonly Font _badgeFont = new("Segoe UI", 8.25f);
+        // GDI turns points into pixels at the system DPI, not the menu's monitor's, so the fonts are
+        // sized per DPI (otherwise text is too big on a 100% monitor and too small on a 200% one).
+        private readonly System.Collections.Generic.Dictionary<(float, int), Font> _fonts = new();
+        private static readonly int SystemDpi = GetDpiForSystem() is var d && d > 0 ? (int)d : 96;
+        [DllImport("user32.dll")] private static extern uint GetDpiForSystem();
+
+        private Font Sized(float pt, int dpi)
+        {
+            if (!_fonts.TryGetValue((pt, dpi), out var f)) _fonts[(pt, dpi)] = f = new Font("Segoe UI", pt * dpi / SystemDpi);
+            return f;
+        }
+        public Font FontFor(int dpi) => Sized(9f, dpi);
+        private Font BadgeFont(int dpi) => Sized(8.25f, dpi);
         private static readonly string IconFont = FontExists("Segoe Fluent Icons") ? "Segoe Fluent Icons" : "Segoe MDL2 Assets";
 
         public Renderer() => Refresh();
 
-        public int BadgeWidth(Control c) => TextRenderer.MeasureText(BadgeText, _badgeFont).Width + c.LogicalToDeviceUnits(12);
+        public int BadgeWidth(Control c) => TextRenderer.MeasureText(BadgeText, BadgeFont(c.DeviceDpi)).Width + c.LogicalToDeviceUnits(12);
 
         public void Refresh()
         {
@@ -189,7 +242,7 @@ internal static class TrayMenuStyle
 
             var color = item.Enabled ? Fore : Dim;
             var iconBox = new Rectangle(D(IconCenter - 14), 0, D(28), h);
-            if (item.Tag is string glyph) Glyph(g, glyph, iconBox, color, 11f);
+            if (item.Tag is string glyph) Glyph(g, glyph, iconBox, color, 11f, o.DeviceDpi);
             else if (item.Checked)
             {
                 int dot = D(5);
@@ -200,7 +253,7 @@ internal static class TrayMenuStyle
             int right = w - D(Inset);
             if (item.HasDropDownItems)
             {
-                Glyph(g, Chevron, new Rectangle(w - D(ChevronCol), 0, D(ChevronCol - Inset - 4), h), Dim, 7f);
+                Glyph(g, Chevron, new Rectangle(w - D(ChevronCol), 0, D(ChevronCol - Inset - 4), h), Dim, 7f, o.DeviceDpi);
                 right = w - D(ChevronCol);
             }
             else right = w - D(Inset) - D(2);
@@ -216,7 +269,7 @@ internal static class TrayMenuStyle
                     using var pen = new Pen(Accent, Math.Max(1, D(1)));
                     g.DrawPath(pen, path);
                 }
-                TextRenderer.DrawText(g, BadgeText, _badgeFont, badge, Accent, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPadding | TextFormatFlags.PreserveGraphicsTranslateTransform);
+                TextRenderer.DrawText(g, BadgeText, BadgeFont(o.DeviceDpi), badge, Accent, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPadding | TextFormatFlags.PreserveGraphicsTranslateTransform);
                 right = badge.X - D(6);
             }
 
@@ -235,12 +288,12 @@ internal static class TrayMenuStyle
             e.Graphics.DrawLine(pen, inset, y, w - inset - 1, y);
         }
 
-        private static void Glyph(Graphics g, string glyph, Rectangle box, Color color, float size)
+        private static void Glyph(Graphics g, string glyph, Rectangle box, Color color, float size, int dpi)
         {
             // Icon fonts have tall line metrics, so centre the glyph's actual outline instead of its line box.
             using var family = new FontFamily(IconFont);
             using var path = new GraphicsPath();
-            path.AddString(glyph, family, (int)FontStyle.Regular, size * g.DpiY / 72f, Point.Empty, StringFormat.GenericTypographic);
+            path.AddString(glyph, family, (int)FontStyle.Regular, size * dpi / 72f, Point.Empty, StringFormat.GenericTypographic);
             var b = path.GetBounds();
             using (var m = new Matrix())
             {
@@ -252,7 +305,7 @@ internal static class TrayMenuStyle
             using var brush = new SolidBrush(color);
             g.FillPath(brush, path);
             // A hairline outline gives the thin Fluent strokes the weight of app menu icons.
-            using var pen = new Pen(color, 0.6f * g.DpiY / 96f);
+            using var pen = new Pen(color, 0.6f * dpi / 96f);
             g.DrawPath(pen, path);
             g.SmoothingMode = mode;
         }

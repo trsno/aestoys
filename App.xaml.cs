@@ -290,10 +290,14 @@ public partial class App : Application
     }
 
     /// <summary>--demo-traymenu: opens the tray menu and its Keep awake submenu (for screenshots).</summary>
+    private int _demoTrayCount;
+
     private void DemoTrayMenu()
     {
         if (_tray?.ContextMenuStrip is not { } menu) return;
-        var area = Forms.Screen.PrimaryScreen!.WorkingArea;
+        // Alternates between monitors, so the menu's switch between scalings gets exercised too.
+        var screens = Forms.Screen.AllScreens;
+        var area = screens[_demoTrayCount++ % screens.Length].WorkingArea;
         menu.Show(new System.Drawing.Point(area.Right - 420, area.Bottom - 10), Forms.ToolStripDropDownDirection.AboveRight);
         if (menu.Items.Count > 1 && menu.Items[1] is Forms.ToolStripMenuItem awake) { awake.Select(); awake.ShowDropDown(); }
     }
