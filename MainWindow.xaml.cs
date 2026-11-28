@@ -14,13 +14,33 @@ public partial class MainWindow : FluentWindow
         InitializeComponent();
         SystemThemeWatcher.Watch(this);
         Nav.SetPageProviderService(new PageProvider());
-Loaded += (_, _) => Nav.Navigate(App.StartPage?.ToLowerInvariant() switch
+        Nav.Loaded += (_, _) => StyleSeparators();
+        DpiChanged += (_, _) => StyleSeparators();
+        Loaded += (_, _) => Nav.Navigate(App.StartPage?.ToLowerInvariant() switch
         {
             "desktops" => typeof(DesktopsPage),
             "tools" => typeof(ToolsPage),
             "general" => typeof(GeneralPage),
             _ => typeof(AltTabPage),
         });
+    }
+
+    /// <summary>
+    /// WPF-UI's pane separators (under the menu button and above General) are 1.33 DIP gradient bars,
+    /// which at 150% land on two device pixels as a dark band with a light edge. Make them the same
+    /// one-pixel hairline as the lines between settings rows, inset from the pane edges.
+    /// </summary>
+    private void StyleSeparators()
+    {
+        double px = 1 / System.Windows.Media.VisualTreeHelper.GetDpi(Nav).DpiScaleY;
+        foreach (var name in new[] { "PART_TopSeparator", "PART_FooterSeparator" })
+            if (Nav.Template?.FindName(name, Nav) is System.Windows.Controls.Border b)
+            {
+                b.Height = px;
+                b.Margin = new System.Windows.Thickness(12, 4, 12, 4);
+                b.SnapsToDevicePixels = true;
+                b.SetResourceReference(System.Windows.Controls.Border.BackgroundProperty, "DividerStrokeColorDefaultBrush");
+            }
     }
 
     private sealed class PageProvider : INavigationViewPageProvider
