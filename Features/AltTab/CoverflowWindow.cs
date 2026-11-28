@@ -73,7 +73,7 @@ internal sealed class CoverflowWindow : Window, ISwitcherView
     private readonly Random _rng = new();
     private IntPtr _hwnd;
     private int _selected;
-    private DateTime _animStart;
+    private long _animStart;
     private bool _animating;
     private volatile int _session;
     private double _scale = 1;
@@ -85,7 +85,10 @@ internal sealed class CoverflowWindow : Window, ISwitcherView
     {
         Title = "aestoys coverflow";
         WindowStyle = WindowStyle.None;
-        AllowsTransparency = true;
+        // Not a layered window (AllowsTransparency): a full-monitor layered window is copied back
+        // from the GPU on every frame, which is what made the animation stutter on big screens.
+        // Instead DWM composes the window's own alpha (see SourceInitialized).
+        AllowsTransparency = false;
         Background = Brushes.Transparent;
         ResizeMode = ResizeMode.NoResize;
         ShowInTaskbar = false;
@@ -116,6 +119,12 @@ internal sealed class CoverflowWindow : Window, ISwitcherView
             _hwnd = new WindowInteropHelper(this).Handle;
             long ex = Native.GetWindowLongPtr(_hwnd, Native.GWL_EXSTYLE).ToInt64();
             Native.SetWindowLongPtr(_hwnd, Native.GWL_EXSTYLE, (IntPtr)(ex | Native.WS_EX_NOACTIVATE | Native.WS_EX_TOOLWINDOW));
+            if (HwndSource.FromHwnd(_hwnd) is { CompositionTarget: { } target }) target.BackgroundColor = Colors.Transparent;
+            var margins = new Native.MARGINS { Left = -1, Right = -1, Top = -1, Bottom = -1 };
+            Native.DwmExtendFrameIntoClientArea(_hwnd, ref margins);
+            int off = 1;
+            Native.DwmSetWindowAttribute(_hwnd, Native.DWMWA_TRANSITIONS_FORCEDISABLED, ref off, 4);
+            Cloak(true);   // stays hidden from DWM until a frame for the current session is drawn
         };
     }
 
@@ -124,6 +133,8 @@ internal sealed class CoverflowWindow : Window, ISwitcherView
     public void ShowOn(IntPtr monitor, IReadOnlyList<SwitchItem> items, int index)
     {
         _session++;
+        StopAnimation();
+        _textures.Clear();
         ClearScene();
 
         var mi = new Native.MONITORINFO { cbSize = Marshal.SizeOf<Native.MONITORINFO>() };
@@ -131,14 +142,29 @@ internal sealed class CoverflowWindow : Window, ISwitcherView
         var mon = mi.rcMonitor;
         _scale = Native.GetDpiForMonitor(monitor, 0, out uint dpi, out _) == 0 ? dpi / 96.0 : 1.0;
 
-        Opacity = 0;
-        if (!IsVisible) Show();
-        Native.SetBlurBehind(_hwnd, S.BlurBackground);
+        long t0 = Perf.Now;
+        Perf.Log($"show: target {mon.Left},{mon.Top} {mon.Width}x{mon.Height} scale {_scale}");
+        LogState("before");
+        _debugFrames = 10;
+
+        // Everything up to the first new frame happens cloaked: moving to another monitor changes
+        // the DPI (WPF re-lays out and re-renders, 50-150 ms), and the window would otherwise show
+        // the last session's picture at the old place and size before jumping.
+        bool reopen = IsVisible;
+        if (_hwnd == IntPtr.Zero) _hwnd = new WindowInteropHelper(this).EnsureHandle();
+        if (!reopen) Cloak(true);
         Native.SetWindowPos(_hwnd, IntPtr.Zero, mon.Left, mon.Top, 0, 0, Native.SWP_NOSIZE | Native.SWP_NOZORDER | Native.SWP_NOACTIVATE);
+        if (!reopen) Show();
+        LogState("after Show");
+        Native.SetBlurBehind(_hwnd, S.BlurBackground);
         Native.SetWindowPos(_hwnd, IntPtr.Zero, mon.Left, mon.Top, mon.Width, mon.Height, Native.SWP_NOZORDER | Native.SWP_NOACTIVATE);
+        double dip = VisualTreeHelper.GetDpi(this).PixelsPerDip;
+        if (Math.Abs(dip - _scale) > 0.001) Perf.Log($"  dpi mismatch: wpf {dip} monitor {_scale}");
+        _scale = dip;
         Width = mon.Width / _scale;
         Height = mon.Height / _scale;
         UpdateLayout();
+        LogState($"placed {Perf.Ms(t0):0.0} ms");
 
         _dim.Opacity = Math.Clamp(S.DimFactor, 0, 1) * 0.85;
         double w = Width, h = Height;
@@ -165,7 +191,9 @@ internal sealed class CoverflowWindow : Window, ISwitcherView
         _selected = index < 0 ? 0 : index;
         Layout(initial: true);
         UpdateCaption();
-        Opacity = 1;
+        if (!reopen) _uncloakIn = 3;   // once two real frames have been drawn
+        StartAnimation();
+        LogState($"built {Perf.Ms(t0):0.0} ms");
 
         StartCaptures(mon);
     }
@@ -197,7 +225,12 @@ internal sealed class CoverflowWindow : Window, ISwitcherView
                     var bmp = WindowCapture.Capture(job.hwnd, maxSide);
                     Perf.Log($"capture {Perf.Ms(c0):0.0} ms (worker) {(bmp is null ? "none" : $"{bmp.PixelWidth}x{bmp.PixelHeight}")}");
                     if (bmp is not null)
-                        Dispatcher.BeginInvoke(DispatcherPriority.Normal, () => { if (session == _session) job.node.Brush.ImageSource = bmp; });
+                        Dispatcher.BeginInvoke(DispatcherPriority.Normal, () =>
+                        {
+                            if (session != _session) return;
+                            _textures.Enqueue((job.node, bmp));
+                            StartAnimation();   // the frame loop uploads them one per frame
+                        });
                     if (System.Threading.Interlocked.Decrement(ref pending) == 0) Perf.Log($"all captures done after {Perf.Ms(start):0.0} ms");
                 }
             });
@@ -217,6 +250,11 @@ internal sealed class CoverflowWindow : Window, ISwitcherView
         _session++;
         StopAnimation();
         FlushFrameStats();
+        LogState("hide");
+        // Cloak first: hiding is then instant, and the stale scene is never shown again.
+        Cloak(true);
+        _uncloakIn = 0;
+        _textures.Clear();
         Hide();
         ClearScene();
     }
@@ -225,6 +263,13 @@ internal sealed class CoverflowWindow : Window, ISwitcherView
     {
         HideView();
         Close();
+    }
+
+    private void Cloak(bool on)
+    {
+        if (_hwnd == IntPtr.Zero) return;
+        int v = on ? 1 : 0;
+        Native.DwmSetWindowAttribute(_hwnd, Native.DWMWA_CLOAK, ref v, 4);
     }
 
     private void ClearScene()
@@ -307,9 +352,39 @@ internal sealed class CoverflowWindow : Window, ISwitcherView
             n.To = to;
             n.Duration = Math.Max(0.01, S.AnimationTime) * (S.RandomizeAnimationTimes ? 0.5 + _rng.NextDouble() * 0.5 : 1);
         }
-        _animStart = DateTime.UtcNow;
+        _animStart = 0;   // the clock starts on the next frame, so a slow layout can't eat into the animation
         StartAnimation();
         Apply(0);
+        SortScene();
+    }
+
+    /// <summary>
+    /// WPF draws 3D models in the order they were added and doesn't sort transparent ones, so the
+    /// rounded (transparent) corners would cut holes into windows drawn after them. Draw back to
+    /// front: the windows furthest from the selection first, the selected one last.
+    /// </summary>
+    private void SortScene()
+    {
+        var order = _nodes.Select((n, i) => (n, depth: Depth(i))).Where(t => t.n.InScene)
+                          .OrderByDescending(t => t.depth).Select(t => t.n).ToList();
+        for (int pos = 0; pos < order.Count; pos++)
+        {
+            int at = _scene.Children.IndexOf(order[pos].Visual);
+            if (at != pos) { _scene.Children.RemoveAt(at); _scene.Children.Insert(pos, order[pos].Visual); }
+        }
+    }
+
+    private int Depth(int i)
+    {
+        int count = _nodes.Count;
+        if (S.Style == CoverflowStyle.Timeline) return (i - _selected + count) % count;
+        int k = i - _selected;
+        if (S.LoopingMethod == LoopingMethod.Carousel)
+        {
+            if (k > count / 2) k -= count;
+            if (k < -(count - 1) / 2) k += count;
+        }
+        return Math.Abs(k);
     }
 
     private Pose CoverflowPose(int i, int count, double yc)
@@ -420,6 +495,13 @@ internal sealed class CoverflowWindow : Window, ISwitcherView
 
     private void OnFrame(object? sender, EventArgs e)
     {
+        // Rendering can fire several times for one frame (e.g. right after a layout); only real
+        // frames count, or the window is uncloaked before its first picture is on screen.
+        if (e is RenderingEventArgs r)
+        {
+            if (r.RenderingTime == _lastRenderingTime) return;
+            _lastRenderingTime = r.RenderingTime;
+        }
         long now = Perf.Now;
         if (Perf.Enabled && _lastFrame != 0)
         {
@@ -427,11 +509,36 @@ internal sealed class CoverflowWindow : Window, ISwitcherView
             _frames++; _maxFrame = Math.Max(_maxFrame, dt); if (dt > 20) _slowFrames++;
         }
         _lastFrame = now;
-        double elapsed = (DateTime.UtcNow - _animStart).TotalSeconds;
-        if (Apply(elapsed)) StopAnimation();
+        if (_debugFrames > 0) { _debugFrames--; LogState("frame"); }
+        if (_uncloakIn > 0 && --_uncloakIn == 0) Cloak(false);
+
+        // One new snapshot per frame: each one is a texture upload of a few MB.
+        if (_textures.Count > 0)
+        {
+            var (node, bmp) = _textures.Dequeue();
+            node.Brush.ImageSource = bmp;
+        }
+
+        // The opening animation starts once the window is actually on screen.
+        if (_animStart == 0 && _uncloakIn == 0) _animStart = now;
+        bool done = Apply(_animStart == 0 ? 0 : System.Diagnostics.Stopwatch.GetElapsedTime(_animStart).TotalSeconds);
+        if (done && _uncloakIn == 0 && _textures.Count == 0) StopAnimation();
     }
 
+    private readonly Queue<(Node node, BitmapSource bmp)> _textures = new();
+    private int _uncloakIn;
+    private TimeSpan _lastRenderingTime;
+
     private long _lastFrame;
+    private int _debugFrames;
+
+    private void LogState(string tag)
+    {
+        if (!Perf.Enabled || _hwnd == IntPtr.Zero) return;
+        Native.GetWindowRect(_hwnd, out var r);
+        double dpi = VisualTreeHelper.GetDpi(this).PixelsPerDip;
+        Perf.Log($"  {tag}: rect {r.Left},{r.Top} {r.Width}x{r.Height} wpfDpi {dpi} size {Width:0}x{Height:0} actual {ActualWidth:0}x{ActualHeight:0} vis {IsVisible} op {Opacity}");
+    }
     private int _frames, _slowFrames;
     private double _maxFrame;
 
@@ -444,7 +551,7 @@ internal sealed class CoverflowWindow : Window, ISwitcherView
     /// <summary>Advances all nodes; returns true when every animation has finished.</summary>
     private bool Apply(double elapsed)
     {
-        bool done = true;
+        bool done = true, resort = false;
         foreach (var n in _nodes)
         {
             double t = Math.Min(1, elapsed / n.Duration);
@@ -459,9 +566,10 @@ internal sealed class CoverflowWindow : Window, ISwitcherView
             n.Brush.Opacity = Math.Clamp(p.Opacity, 0, 1);
 
             bool visible = p.Opacity > 0.01;
-            if (visible && !n.InScene) { _scene.Children.Add(n.Visual); n.InScene = true; }
+            if (visible && !n.InScene) { _scene.Children.Add(n.Visual); n.InScene = true; resort = true; }
             else if (!visible && n.InScene) { _scene.Children.Remove(n.Visual); n.InScene = false; }
         }
+        if (resort) SortScene();
         return done;
     }
 

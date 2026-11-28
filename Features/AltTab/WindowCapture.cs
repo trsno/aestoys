@@ -52,6 +52,19 @@ internal static class WindowCapture
         int cw = Math.Min(fr.Width, wr.Width - cx), ch = Math.Min(fr.Height, wr.Height - cy);
         if (cw <= 0 || ch <= 0) return null;
 
+        // A window that isn't per-monitor DPI aware is stretched by DWM on a scaled monitor, but
+        // PrintWindow draws it at its own (unscaled) size into the top-left corner, leaving the
+        // rest black. Take just that part; it is scaled up to the frame size below.
+        double unscale = 1;
+        uint winDpi = Native.GetDpiForWindow(hwnd);
+        if (winDpi > 0 && Native.GetDpiForMonitor(Native.MonitorFromWindow(hwnd, Native.MONITOR_DEFAULTTONEAREST), 0, out uint monDpi, out _) == 0 && monDpi != winDpi)
+            unscale = (double)winDpi / monDpi;
+        if (unscale != 1)
+        {
+            cx = (int)Math.Round(cx * unscale); cy = (int)Math.Round(cy * unscale);
+            cw = Math.Max(1, (int)Math.Round(cw * unscale)); ch = Math.Max(1, (int)Math.Round(ch * unscale));
+        }
+
         try
         {
             using var full = new Bitmap(wr.Width, wr.Height, PixelFormat.Format32bppRgb);

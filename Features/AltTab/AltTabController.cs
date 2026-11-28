@@ -165,6 +165,44 @@ internal sealed class AltTabController : IDisposable
         t.Start();
     }
 
+    /// <summary>
+    /// aestoys.exe --demo-monitors: opens and closes the switcher on every monitor in turn (and back
+    /// to the first), so moving between monitors with different scaling can be checked without input.
+    /// </summary>
+    public void DemoMonitors()
+    {
+        if (_active) return;
+        var monitors = new List<IntPtr>();
+        Native.EnumDisplayMonitors(IntPtr.Zero, IntPtr.Zero, (IntPtr m, IntPtr _, ref Native.RECT _, IntPtr _) => { monitors.Add(m); return true; }, IntPtr.Zero);
+        if (monitors.Count == 0) return;
+        monitors.Add(monitors[0]);
+        Perf.Enabled = true;
+        int step = 0;
+        var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(1)};
+        timer.Tick += (_, _) =>
+        {
+            int round = step / 3, phase = step % 3;
+            step++;
+            if (round >= monitors.Count) { timer.Stop(); Perf.Enabled = false; return; }
+            timer.Interval = TimeSpan.FromMilliseconds(phase == 0 ? 700 : phase == 1 ? 700 : 500);
+            switch (phase)
+            {
+                case 0:   // open on this monitor
+                    _active = true;
+                    _monitor = monitors[round];
+                    _items = WindowEnumerator.GetWindows(_monitor, _settings.IncludeMinimized);
+                    if (_items.Count < 2) _items = WindowEnumerator.GetWindows(IntPtr.Zero, _settings.IncludeMinimized);
+                    _index = _items.Count > 1 ? 1 : 0;
+                    Perf.Log($"--- demo monitor {round}: {_items.Count} windows");
+                    ShowOverlay();
+                    break;
+                case 1: Move(1); break;
+                case 2: _active = false; Cancel(); break;
+            }
+        };
+        timer.Start();
+    }
+
     private IntPtr GetTargetMonitor()
     {
         if (_settings.MonitorMode == MonitorMode.ActiveWindow)

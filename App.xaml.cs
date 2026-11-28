@@ -17,6 +17,7 @@ public partial class App : Application
     private const string ShowEventName = @"Local\aestoys.show-settings";
     private const string DemoEventName = @"Local\aestoys.demo";
     private const string DemoAllEventName = @"Local\aestoys.demo-all";
+    private const string DemoMonitorsEventName = @"Local\aestoys.demo-monitors";
     private const string DemoLauncherEventName = @"Local\aestoys.demo-launcher";
 
     private Mutex? _mutex;
@@ -104,7 +105,8 @@ public partial class App : Application
             bool demoZones = e.Args.Contains("--demo-zones", StringComparer.OrdinalIgnoreCase);
             bool clipboard = e.Args.Contains("--clipboard", StringComparer.OrdinalIgnoreCase);
             bool demoTray = e.Args.Contains("--demo-traymenu", StringComparer.OrdinalIgnoreCase);
-            string evt = demoTray ? DemoTrayMenuEventName : clipboard ? ClipboardEventName : demoZones ? DemoZonesEventName : colorEditor ? ColorEditorEventName : demoColor ? DemoColorEventName : demoLauncher ? DemoLauncherEventName : demoAll ? DemoAllEventName : demo ? DemoEventName : ShowEventName;
+            bool demoMonitors = e.Args.Contains("--demo-monitors", StringComparer.OrdinalIgnoreCase);
+            string evt = demoMonitors ? DemoMonitorsEventName : demoTray ? DemoTrayMenuEventName : clipboard ? ClipboardEventName : demoZones ? DemoZonesEventName : colorEditor ? ColorEditorEventName : demoColor ? DemoColorEventName : demoLauncher ? DemoLauncherEventName : demoAll ? DemoAllEventName : demo ? DemoEventName : ShowEventName;
             try { EventWaitHandle.OpenExisting(evt).Set(); } catch { }
             _mutex = null;
             Shutdown();
@@ -189,6 +191,12 @@ public partial class App : Application
         {
             while (demoAllEvent.WaitOne())
                 Dispatcher.BeginInvoke(() => AltTab?.Demo(3, allMonitors: true));
+        }) { IsBackground = true }.Start();
+        var demoMonitorsEvent = new EventWaitHandle(false, EventResetMode.AutoReset, DemoMonitorsEventName);
+        new Thread(() =>
+        {
+            while (demoMonitorsEvent.WaitOne())
+                Dispatcher.BeginInvoke(() => AltTab?.DemoMonitors());
         }) { IsBackground = true }.Start();
 
         var exitEvent = new EventWaitHandle(false, EventResetMode.AutoReset, ExitEventName);
