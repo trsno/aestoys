@@ -22,6 +22,9 @@ internal static class WindowCapture
     private const int MaxCached = 40;
     private static readonly ConcurrentDictionary<IntPtr, BitmapSource> Cache = new();
 
+    public static int CacheCount => Cache.Count;
+    public static long CacheBytes => Cache.Values.Sum(b => (long)b.PixelWidth * b.PixelHeight * 4);
+
     /// <summary>Last snapshot of <paramref name="hwnd"/>, if its shape still roughly matches.</summary>
     public static BitmapSource? Cached(IntPtr hwnd, double aspect)
     {

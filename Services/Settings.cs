@@ -10,6 +10,8 @@ public enum CoverflowStyle { Coverflow, Timeline }
 public enum LoopingMethod { FlipStack, Carousel }
 public enum TitlePosition { Bottom, Top }
 public enum IconStyle { Classic, Overlay, None }
+/// <summary>Auto drops the costliest effects (background blur, edge smoothing, title shadow) while the PC is busy.</summary>
+public enum CoverflowPerformance { Auto, Quality, Speed }
 public enum Easing { Linear, EaseOutQuad, EaseOutCubic, EaseInOutCubic, EaseOutQuint, EaseInOutQuint, EaseOutExpo, EaseOutBack, EaseOutElastic, EaseOutBounce }
 
 public sealed class CoverflowSettings
@@ -22,6 +24,7 @@ public sealed class CoverflowSettings
     public TitlePosition TitlePosition { get; set; } = TitlePosition.Bottom;
     public double DimFactor { get; set; } = 0.6;
     public bool BlurBackground { get; set; } = true;
+    public CoverflowPerformance Performance { get; set; } = CoverflowPerformance.Auto;
     public double PreviewToMonitorRatio { get; set; } = 0.5;
 
     // Animation

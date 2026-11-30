@@ -65,8 +65,8 @@ internal sealed class CoverflowWindow : Window, ISwitcherView
     {
         Foreground = Brushes.White, FontSize = 20, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center,
         TextTrimming = TextTrimming.CharacterEllipsis, FontFamily = new FontFamily("Segoe UI Variable Display, Segoe UI"),
-        Effect = new DropShadowEffect { BlurRadius = 12, ShadowDepth = 0, Opacity = 0.9 },
     };
+    private readonly DropShadowEffect _titleShadow = new() { BlurRadius = 12, ShadowDepth = 0, Opacity = 0.9 };
     private readonly Image _overlayIcon = new() { HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, IsHitTestVisible = false };
 
     private readonly List<Node> _nodes = new();
@@ -136,6 +136,50 @@ internal sealed class CoverflowWindow : Window, ISwitcherView
 
     // ---------------------------------------------------------------- show / hide
 
+    // ---------------------------------------------------------------- effects vs. CPU load
+    //
+    // Measured on this laptop's integrated GPU with every core busy: the background blur, the 3D
+    // view's edge smoothing (multisampling) and the title's shadow together turned ~5.5 dropped
+    // frames per open into ~1. At idle they cost next to nothing. So "Automatic" keeps them unless
+    // the PC is busy, decided once per open (never mid-animation):
+    //  - busy: all cores more than 60 % in use since Alt+Tab was pressed (stays light until < 45 %),
+    //  - or the last full-quality open stuttered anyway (a game, the GPU busy): light for 30 s.
+
+    /// <summary>Demo A/B: force full quality on this run.</summary>
+    internal static bool DemoForceQuality;
+
+    private const double BusyOn = 0.60, BusyOff = 0.45;
+    private const int StutterFrames = 3;          // slow frames in one full-quality open
+    private const long StutterHoldMs = 30_000;
+    private static bool _wasBusy;
+    private static long _lightUntil;
+    private bool _light;                          // this open runs without the costly effects
+    private int _stutters;
+
+    private bool ChooseLight()
+    {
+        var mode = DemoForceQuality ? CoverflowPerformance.Quality : S.Performance;
+        if (mode != CoverflowPerformance.Auto)
+        {
+            Perf.Log($"  effects: {(mode == CoverflowPerformance.Speed ? "light" : "full")} ({mode})");
+            return mode == CoverflowPerformance.Speed;
+        }
+        double? cpu = CpuLoad.SinceMark();
+        if (cpu is { } c) _wasBusy = c > (_wasBusy ? BusyOff : BusyOn);
+        bool hold = Environment.TickCount64 < _lightUntil;
+        bool light = _wasBusy || hold;
+        Perf.Log($"  effects: {(light ? "light" : "full")}, cpu {(cpu is { } x ? $"{x:P0}" : "n/a")}{(hold ? ", holding after a stutter" : "")}");
+        return light;
+    }
+
+    /// <summary>Background blur, edge smoothing and the title's shadow: on, or off while busy.</summary>
+    private void ApplyEffects()
+    {
+        Native.SetBlurBehind(_hwnd, S.BlurBackground && !_light);
+        RenderOptions.SetEdgeMode(_viewport, _light ? EdgeMode.Aliased : EdgeMode.Unspecified);
+        _title.Effect = _light ? null : _titleShadow;
+    }
+
     public void ShowOn(IntPtr monitor, IReadOnlyList<SwitchItem> items, int index)
     {
         _session++;
@@ -149,6 +193,9 @@ internal sealed class CoverflowWindow : Window, ISwitcherView
         _scale = Native.GetDpiForMonitor(monitor, 0, out uint dpi, out _) == 0 ? dpi / 96.0 : 1.0;
 
         long t0 = Perf.Now;
+        _showStart = t0;
+        _frameIndex = 0;
+        _note = "open";
         Perf.Log($"show: target {mon.Left},{mon.Top} {mon.Width}x{mon.Height} scale {_scale}");
         LogState("before");
         _debugFrames = 10;
@@ -162,7 +209,9 @@ internal sealed class CoverflowWindow : Window, ISwitcherView
         Native.SetWindowPos(_hwnd, IntPtr.Zero, mon.Left, mon.Top, 0, 0, Native.SWP_NOSIZE | Native.SWP_NOZORDER | Native.SWP_NOACTIVATE);
         if (!reopen) Show();
         LogState("after Show");
-        Native.SetBlurBehind(_hwnd, S.BlurBackground);
+        _light = ChooseLight();
+        _stutters = 0;
+        ApplyEffects();
         Native.SetWindowPos(_hwnd, IntPtr.Zero, mon.Left, mon.Top, mon.Width, mon.Height, Native.SWP_NOZORDER | Native.SWP_NOACTIVATE);
         double dip = VisualTreeHelper.GetDpi(this).PixelsPerDip;
         if (Math.Abs(dip - _scale) > 0.001) Perf.Log($"  dpi mismatch: wpf {dip} monitor {_scale}");
@@ -173,6 +222,7 @@ internal sealed class CoverflowWindow : Window, ISwitcherView
         LogState($"placed {Perf.Ms(t0):0.0} ms");
 
         _dim.Opacity = Math.Clamp(S.DimFactor, 0, 1) * 0.85;
+        if (_light && S.BlurBackground) _dim.Opacity = Math.Min(0.9, _dim.Opacity + 0.15);   // stands in for the blur
         double w = Width, h = Height;
         _camera.Position = new Point3D(0, 0, w / 2 / Math.Tan(25 * Math.PI / 180));
         _camera.LookDirection = new Vector3D(0, 0, -1);
@@ -191,19 +241,34 @@ internal sealed class CoverflowWindow : Window, ISwitcherView
         _overlayIcon.Opacity = S.OverlayIconOpacity;
         _overlayIcon.Margin = new Thickness(0, 2 * S.VerticalOffset, 0, 0);
 
+        long b0 = Perf.Now;
         WindowCapture.Prune();
         _accent = Accent();
-        foreach (var item in items) _nodes.Add(CreateNode(item));
+        double tPrune = Perf.Ms(b0);
+        foreach (var item in items)
+        {
+            long n0 = Perf.Now;
+            _nodes.Add(CreateNode(item));
+            if (Perf.Ms(n0) > 15) Perf.Log($"  slow node {Perf.Ms(n0):0.0} ms: {item.Title}");
+        }
+        double tNodes = Perf.Ms(b0) - tPrune;
 
         _selected = index < 0 ? 0 : index;
+        long l0 = Perf.Now;
         Layout(initial: true);
+        if (Perf.Enabled) Perf.Log($"  build: prune+accent {tPrune:0.0}, nodes {tNodes:0.0}, layout {Perf.Ms(l0):0.0} ms");
         UpdateCaption();
         if (!reopen) _uncloakIn = 3;   // once two real frames have been drawn
         StartAnimation();
         LogState($"built {Perf.Ms(t0):0.0} ms");
 
-        StartCaptures(mon);
+        // Fresh snapshots are taken once the opening animation has settled: PrintWindow makes DWM
+        // draw each window, and doing that during the animation is what stalled its first frames.
+        // The last snapshot (or a placeholder) shows until then.
+        _captureOn = mon;
     }
+
+    private Native.RECT? _captureOn;
 
     /// <summary>
     /// Refreshes the snapshots on two worker threads, nearest to the selection first, so the UI
@@ -247,6 +312,7 @@ internal sealed class CoverflowWindow : Window, ISwitcherView
     public void Select(int index)
     {
         if (_nodes.Count == 0) return;
+        _note += " select";
         _selected = index;
         Layout(initial: false);
         UpdateCaption();
@@ -254,6 +320,12 @@ internal sealed class CoverflowWindow : Window, ISwitcherView
 
     public void HideView()
     {
+        if (_stutters >= StutterFrames && S.Performance == CoverflowPerformance.Auto)
+        {
+            _lightUntil = Environment.TickCount64 + StutterHoldMs;
+            Perf.Log($"  {_stutters} stutters at full quality: light effects for the next {StutterHoldMs / 1000} s");
+        }
+        _stutters = 0;
         _session++;
         StopAnimation();
         FlushFrameStats();
@@ -261,6 +333,7 @@ internal sealed class CoverflowWindow : Window, ISwitcherView
         // Cloak first: hiding is then instant, and the stale scene is never shown again.
         Cloak(true);
         _uncloakIn = 0;
+        _captureOn = null;
         _textures.Clear();
         Hide();
         ClearScene();
@@ -561,14 +634,28 @@ internal sealed class CoverflowWindow : Window, ISwitcherView
             _lastRenderingTime = r.RenderingTime;
         }
         long now = Perf.Now;
-        if (Perf.Enabled && _lastFrame != 0)
+        if (_lastFrame != 0)
         {
             double dt = (now - _lastFrame) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
-            _frames++; _maxFrame = Math.Max(_maxFrame, dt); if (dt > 20) _slowFrames++;
+            // Two or more missed refreshes, not caused by a texture upload or the first frames: a stutter.
+            if (dt > 34 && !_uploaded && _frameIndex > 2 && !_light) _stutters++;
+            if (Perf.Enabled)
+            {
+                _frames++; _maxFrame = Math.Max(_maxFrame, dt);
+                if (dt > 20) { _slowFrames++; Perf.Log($"  slow frame {dt:0.0} ms, frame #{_frameIndex}, after:{_note}"); }
+            }
         }
         _lastFrame = now;
-        if (_debugFrames > 0) { _debugFrames--; LogState("frame"); }
-        if (_uncloakIn > 0 && --_uncloakIn == 0) Cloak(false);
+        _frameIndex++;
+        _uploaded = false;
+        if (Perf.Enabled) _note = "";
+        if (_debugFrames > 0) _debugFrames--;
+        if (_uncloakIn > 0 && --_uncloakIn == 0)
+        {
+            Cloak(false);
+            _note += " uncloak";
+            Perf.Log($"  on screen {Perf.Ms(_showStart):0.0} ms after ShowOn");
+        }
 
         // New snapshots wait until the windows stop moving (an upload of a few MB can stall a frame
         // by 50-80 ms on integrated graphics, which shows as a hitch mid-animation), then go in
@@ -577,12 +664,15 @@ internal sealed class CoverflowWindow : Window, ISwitcherView
         {
             var (node, bmp) = _textures.Dequeue();
             node.Brush.ImageSource = bmp;
+            _uploaded = true;
+            if (Perf.Enabled) _note += $" upload {bmp.PixelWidth}x{bmp.PixelHeight}";
         }
 
         // The opening animation starts once the window is actually on screen.
         if (_animStart == 0 && _uncloakIn == 0) _animStart = now;
         bool done = Apply(_animStart == 0 ? 0 : System.Diagnostics.Stopwatch.GetElapsedTime(_animStart).TotalSeconds);
         _settled = done && _uncloakIn == 0;
+        if (_settled && _captureOn is { } mon) { _captureOn = null; StartCaptures(mon); }
         if (done && _uncloakIn == 0 && _textures.Count == 0) StopAnimation();
     }
 
@@ -591,7 +681,10 @@ internal sealed class CoverflowWindow : Window, ISwitcherView
     private bool _settled;
     private TimeSpan _lastRenderingTime;
 
-    private long _lastFrame;
+    private long _lastFrame, _showStart;
+    private bool _uploaded;
+    private int _frameIndex;
+    private string _note = "";
     private int _debugFrames;
 
     private void LogState(string tag)
@@ -608,6 +701,11 @@ internal sealed class CoverflowWindow : Window, ISwitcherView
     private void FlushFrameStats()
     {
         if (_frames > 0) Perf.Log($"frames {_frames}, max {_maxFrame:0.0} ms, >20ms {_slowFrames}");
+        if (Perf.Enabled)
+        {
+            using var proc = System.Diagnostics.Process.GetCurrentProcess();
+            Perf.Log($"  tier {RenderCapability.Tier >> 16}, managed {GC.GetTotalMemory(false) / 1048576} MB, private {proc.PrivateMemorySize64 / 1048576} MB, cache {WindowCapture.CacheBytes / 1048576} MB in {WindowCapture.CacheCount}");
+        }
         _frames = _slowFrames = 0; _maxFrame = 0; _lastFrame = 0;
     }
 

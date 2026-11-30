@@ -67,6 +67,8 @@ public partial class AltTabPage : Page
         Combo(p, "Window title position", null, new[] { "Bottom", "Top" }, (int)C.TitlePosition, i => C.TitlePosition = (TitlePosition)i);
         Slider(p, "Background dim", "Bigger means darker", 0, 1, 0.01, C.DimFactor, v => C.DimFactor = v, "0.00");
         Toggle(p, "Blur background", null, C.BlurBackground, v => C.BlurBackground = v);
+        Combo(p, "Effects", "Automatic turns off the blur, edge smoothing and title shadow while the PC is busy, so the animation stays smooth",
+            new[] { "Automatic", "Always full quality", "Always fast" }, (int)C.Performance, i => C.Performance = (CoverflowPerformance)i);
         Slider(p, "Window size to monitor size ratio", null, 0.1, 1, 0.01, C.PreviewToMonitorRatio, v => C.PreviewToMonitorRatio = v, "0.00");
 
         Section(p, "Animation");

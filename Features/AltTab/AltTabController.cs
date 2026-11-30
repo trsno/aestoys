@@ -121,6 +121,7 @@ internal sealed class AltTabController : IDisposable
 
     private void Begin(bool reverse)
     {
+        CpuLoad.Mark();   // measured over the show delay, to pick the switcher's effects
         _monitor = GetTargetMonitor();
         _items = WindowEnumerator.GetWindows(_monitor, _settings.IncludeMinimized);
 
@@ -169,6 +170,8 @@ internal sealed class AltTabController : IDisposable
     /// aestoys.exe --demo-monitors: opens and closes the switcher on every monitor in turn (and back
     /// to the first), so moving between monitors with different scaling can be checked without input.
     /// </summary>
+    private int _demoVariant;
+
     public void DemoMonitors()
     {
         if (_active) return;
@@ -177,6 +180,10 @@ internal sealed class AltTabController : IDisposable
         if (monitors.Count == 0) return;
         monitors.Add(monitors[0]);
         Perf.Enabled = true;
+        // A/B: alternate runs force full quality, so Automatic can be compared with it.
+        CoverflowWindow.DemoForceQuality = _demoVariant++ % 2 == 0;
+        Perf.Log($"=== variant {(CoverflowWindow.DemoForceQuality ? "A-quality" : "B-auto")}");
+        Perf.Log($"=== demo-monitors, build {System.IO.File.GetLastWriteTime(Environment.ProcessPath!):HH:mm:ss}, pid {Environment.ProcessId}");
         int step = 0;
         var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(1)};
         timer.Tick += (_, _) =>
@@ -203,6 +210,7 @@ internal sealed class AltTabController : IDisposable
                     _active = false;
                     int fg = _items.FindIndex(i => i.Hwnd == Native.GetForegroundWindow());
                     if (fg >= 0) { _index = fg; Perf.Log("demo: commit"); Commit(); } else Cancel();
+                    CpuLoad.Mark();   // like Begin: the next open reads the load since here
                     break;
             }
         };
