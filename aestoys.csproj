@@ -24,13 +24,6 @@
   </ItemGroup>
 
   <ItemGroup>
-    <!-- The Windows SDK projection (for the OCR API) is used only by the Text Extractor: leave it as
-         IL instead of precompiling all of it. -->
-    <PublishReadyToRunExclude Include="Microsoft.Windows.SDK.NET.dll" />
-    <PublishReadyToRunExclude Include="WinRT.Runtime.dll" />
-  </ItemGroup>
-
-  <ItemGroup>
     <Resource Include="Assets\app.ico" />
   </ItemGroup>
 

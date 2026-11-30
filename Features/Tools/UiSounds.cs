@@ -27,13 +27,13 @@ internal static class UiSounds
         return p;
     }
 
-    public static void Capture() => Play(ShutterWav);
-    public static void Done() => Play(DoneWav);
-    public static void Nothing() => Play(NothingWav);
+    public static bool Capture() => Play(ShutterWav);
+    public static bool Done() => Play(DoneWav);
+    public static bool Nothing() => Play(NothingWav);
 
-    private static void Play(IntPtr wav)
+    private static bool Play(IntPtr wav)
     {
-        try { PlaySound(wav, IntPtr.Zero, SND_ASYNC | SND_MEMORY | SND_NODEFAULT); } catch { }
+        try { return PlaySound(wav, IntPtr.Zero, SND_ASYNC | SND_MEMORY | SND_NODEFAULT); } catch { return false; }
     }
 
     /// <summary>Two quick clicks of filtered noise, like a camera shutter.</summary>

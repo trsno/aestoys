@@ -93,6 +93,7 @@ internal sealed class TextExtractor : IDisposable
         _overlays.Add(o);
         o.Show();
         o.PointerAt(pointer);
+        o.Update();   // paint now: the UI thread is about to be busy capturing the other monitors
     }
 
     public void Cancel()
@@ -143,12 +144,14 @@ internal sealed class TextExtractor : IDisposable
         var cts = _work = new CancellationTokenSource();
         bool demo = _demo;
         var anchor = new Point(area.Right, area.Bottom);
-        if (S.Sounds && !demo) UiSounds.Capture();
+        var sinceShutter = System.Diagnostics.Stopwatch.StartNew();
+        if (S.Sounds) Log("shutter", UiSounds.Capture());
         string key = S.Gemini == GeminiOcrMode.Off ? "" : Secret.Unprotect(S.GeminiKey);
         bool gemini = key.Length > 0;
+        string note = S.Gemini != GeminiOcrMode.Off && !gemini ? "No Gemini API key set, used Windows OCR" : "";
         _indicator.Show(anchor, gemini ? "Reading with Gemini" : "Reading text", Indicator.Kind.Busy);
 
-        string text = "", engine = "Windows OCR", note = "";
+        string text = "", engine = "Windows OCR";
         try
         {
             string lang = S.Language;
@@ -164,6 +167,12 @@ internal sealed class TextExtractor : IDisposable
                     string model = string.IsNullOrWhiteSpace(S.GeminiModel) ? "gemini-flash-latest" : S.GeminiModel;
                     text = await GeminiOcr.ReadAsync(png, key, model, S.Gemini == GeminiOcrMode.CorrectOcr ? local ?? "" : null, S.GeminiInstructions, cts.Token);
                     engine = "Gemini";
+                    if (string.IsNullOrWhiteSpace(text))
+                    {
+                        // Nothing back (no text, or the reply was blocked): see what Windows reads.
+                        local ??= (await Task.Run(() => WindowsOcr.RecognizeAsync(crop, lang))).Text;
+                        if (!string.IsNullOrWhiteSpace(local)) { text = local; engine = "Windows OCR"; note = "Gemini returned nothing, used Windows OCR"; }
+                    }
                 }
                 catch (Exception e) when (!cts.IsCancellationRequested)
                 {
@@ -179,7 +188,7 @@ internal sealed class TextExtractor : IDisposable
         {
             App.Log("text extractor: " + e);
             if (cts.IsCancellationRequested) return;
-            if (S.Sounds && !demo) UiSounds.Nothing();
+            if (S.Sounds) UiSounds.Nothing();
             _indicator.Show(anchor, "Couldn't read the text", Indicator.Kind.Failed, e.Message);
             return;
         }
@@ -187,9 +196,12 @@ internal sealed class TextExtractor : IDisposable
         if (cts.IsCancellationRequested) return;
 
         if (singleLine) text = Regex.Replace(text, @"\s*\n\s*", " ").Trim();
+        // Don't cut the shutter off: a new PlaySound stops the one playing.
+        int wait = 140 - (int)sinceShutter.ElapsedMilliseconds;
+        if (S.Sounds && wait > 0) await Task.Delay(wait);
         if (string.IsNullOrWhiteSpace(text))
         {
-            if (S.Sounds && !demo) UiSounds.Nothing();
+            if (S.Sounds) Log("nothing", UiSounds.Nothing());
             _indicator.Show(anchor, "No text found", Indicator.Kind.Failed, note);
             if (demo) App.Log($"text extractor demo: {area} -> (no text) [{engine}]");
             return;
@@ -197,38 +209,76 @@ internal sealed class TextExtractor : IDisposable
 
         if (demo) App.Log($"text extractor demo: {area} -> [{engine}] {text.Replace("\n", " | ")}");
         else ClipboardText.SetText(text);
-        if (S.Sounds && !demo) UiSounds.Done();
+        if (S.Sounds) Log("done", UiSounds.Done());
         int lines = text.Split('\n').Length;
         string what = lines > 1 ? $"{lines} lines" : text.Length <= 24 ? $"“{text}”" : $"{text.Length} characters";
         _indicator.Show(anchor, demo ? $"Read {what}" : $"Copied {what}", Indicator.Kind.Done, note.Length > 0 ? note : engine == "Gemini" ? "Read by Gemini" : "");
     }
 
+    private void Log(string what, bool played) { if (_demo) App.Log($"text extractor demo: sound {what} played={played}"); }
+
     /// <summary>
-    /// aestoys.exe --demo-ocr: on every monitor in turn, shows the overlay with a selection over the
-    /// middle of the screen and reads it; the text goes to the log, not the clipboard.
+    /// aestoys.exe --demo-ocr: drives the overlay through the same handlers the mouse uses (no
+    /// injected input): a drag on each monitor (forwards, backwards, and one running off the top edge
+    /// into the next monitor), then a click without dragging and a right-click to cancel. The text goes
+    /// to the log, not the clipboard.
     /// </summary>
-    public void Demo()
+    public async void Demo()
     {
-        if (_selecting) return;
-        var screens = Forms.Screen.AllScreens;
-        int i = 0;
-        var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(50) };
-        timer.Tick += (_, _) =>
+        if (_selecting || _demo) return;
+        _demo = true;
+        try
         {
-            timer.Interval = TimeSpan.FromMilliseconds(2600);
-            if (i >= screens.Length) { timer.Stop(); _demo = false; return; }
-            var s = screens[i++];
-            _demo = true;
+            var screens = Forms.Screen.AllScreens.Select(s => s.Bounds).ToList();
+            for (int i = 0; i < screens.Count; i++)
+            {
+                var b = screens[i];
+                Point P(double x, double y) => new((int)(b.Width * x), (int)(b.Height * y));
+                var (from, to, name) = (i % 3) switch
+                {
+                    0 => (P(0.2, 0.2), P(0.8, 0.8), "drag"),
+                    1 => (P(0.8, 0.8), P(0.2, 0.2), "backwards drag"),
+                    _ => (P(0.3, 0.6), new Point((int)(b.Width * 0.7), -400), "drag off the top edge"),
+                };
+                await Drag(b, from, to, name);
+                await Task.Delay(2200);
+            }
+
+            // A click without a drag keeps selecting; a right-click then cancels.
+            var first = screens[0];
             Begin();
-            var o = _overlays.FirstOrDefault(x => x.ScreenBounds == s.Bounds);
-            if (o is null) return;
-            var sel = new Rectangle(s.Bounds.Width / 5, s.Bounds.Height / 5, s.Bounds.Width * 3 / 5, s.Bounds.Height * 3 / 5);
-            o.DemoSelect(sel);
-            var finish = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(900) };
-            finish.Tick += (_, _) => { finish.Stop(); if (_selecting) OnFinished(o, sel, false); };
-            finish.Start();
-        };
-        timer.Start();
+            var o = _overlays.FirstOrDefault(x => x.ScreenBounds == first);
+            if (o is not null)
+            {
+                var at = new Point(first.Width / 2, first.Height / 2);
+                o.Script(Overlay.Input.Down, Forms.MouseButtons.Left, at);
+                o.Script(Overlay.Input.Up, Forms.MouseButtons.Left, at);
+                App.Log($"text extractor demo: click without drag -> still selecting={_selecting}");
+                await Task.Delay(400);
+                o.Script(Overlay.Input.Down, Forms.MouseButtons.Right, at);
+                App.Log($"text extractor demo: right-click -> selecting={_selecting}, overlays={_overlays.Count}");
+            }
+        }
+        catch (Exception e) { App.Log("text extractor demo: " + e); }
+        finally { _demo = false; }
+    }
+
+    private async Task Drag(Rectangle screen, Point from, Point to, string name)
+    {
+        Begin();
+        var o = _overlays.FirstOrDefault(x => x.ScreenBounds == screen);
+        if (o is null) { App.Log("text extractor demo: no overlay for " + screen); return; }
+        var paints = new List<double> { o.Script(Overlay.Input.Down, Forms.MouseButtons.Left, from) };
+        const int steps = 20;
+        for (int k = 1; k <= steps; k++)
+        {
+            await Task.Delay(16);
+            var p = new Point(from.X + (to.X - from.X) * k / steps, from.Y + (to.Y - from.Y) * k / steps);
+            paints.Add(o.Script(Overlay.Input.Move, Forms.MouseButtons.None, p));
+        }
+        await Task.Delay(300);
+        App.Log($"text extractor demo: {name} on {screen.Width}x{screen.Height}: paint per move avg {paints.Average():0.0} ms, max {paints.Max():0.0} ms");
+        o.Script(Overlay.Input.Up, Forms.MouseButtons.Left, to);
     }
 
     public void Dispose()
@@ -342,31 +392,45 @@ internal sealed class TextExtractor : IDisposable
             MovePointer(ClientRectangle.Contains(p) ? p : new Point(-10000, -10000));
         }
 
-        private bool _scripted;   // demo: the real mouse doesn't move the badge
+        private bool _scripted;   // demo: only scripted input, the real mouse is ignored
 
-        public void DemoSelect(Rectangle sel)
+        public enum Input { Down, Move, Up }
+
+        /// <summary>Demo: feeds the same handlers the mouse uses, then paints at once. Returns the paint time in ms.</summary>
+        public double Script(Input kind, Forms.MouseButtons button, Point client)
         {
             _scripted = true;
-            var old = Dirty();
-            _sel = sel;
-            _pointer = new Point(sel.Right, sel.Bottom);
-            Repaint(old);
+            if (kind == Input.Down) Down(button, client);
+            else if (kind == Input.Move) Move(client);
+            else Up(button);
+            if (IsDisposed) return 0;
+            var t = System.Diagnostics.Stopwatch.StartNew();
+            Update();
+            return t.Elapsed.TotalMilliseconds;
         }
 
-        protected override void OnMouseDown(Forms.MouseEventArgs e)
+        protected override void OnMouseDown(Forms.MouseEventArgs e) { if (!_scripted) Down(e.Button, e.Location); }
+        protected override void OnMouseMove(Forms.MouseEventArgs e) { if (!_scripted) Move(e.Location); }
+        protected override void OnMouseUp(Forms.MouseEventArgs e) { if (!_scripted) Up(e.Button); }
+        protected override void OnMouseLeave(EventArgs e) { if (!_scripted) MovePointer(new Point(-10000, -10000)); }
+
+        private void Down(Forms.MouseButtons button, Point at)
         {
-            if (e.Button == Forms.MouseButtons.Right) { Canceled?.Invoke(); return; }
-            if (e.Button != Forms.MouseButtons.Left) return;
+            if (button == Forms.MouseButtons.Right) { Canceled?.Invoke(); return; }
+            if (button != Forms.MouseButtons.Left) return;
             _dragging = true;
-            _start = e.Location;
+            _start = at;
             var old = Dirty();
-            _sel = new Rectangle(e.Location, Size.Empty);
+            _sel = new Rectangle(at, Size.Empty);
+            _pointer = at;
             Repaint(old);
         }
 
-        protected override void OnMouseMove(Forms.MouseEventArgs e)
+        private void Move(Point at)
         {
-            var p = new Point(Math.Clamp(e.X, 0, Width - 1), Math.Clamp(e.Y, 0, Height - 1));
+            // While dragging the mouse is captured, so points past this monitor's edge arrive here:
+            // the selection stops at the edge.
+            var p = new Point(Math.Clamp(at.X, 0, Width - 1), Math.Clamp(at.Y, 0, Height - 1));
             if (!_dragging) { MovePointer(p); return; }
             var old = Dirty();
             _sel = Rectangle.FromLTRB(Math.Min(_start.X, p.X), Math.Min(_start.Y, p.Y), Math.Max(_start.X, p.X) + 1, Math.Max(_start.Y, p.Y) + 1);
@@ -374,11 +438,9 @@ internal sealed class TextExtractor : IDisposable
             Repaint(old);
         }
 
-        protected override void OnMouseLeave(EventArgs e) => MovePointer(new Point(-10000, -10000));
-
-        protected override void OnMouseUp(Forms.MouseEventArgs e)
+        private void Up(Forms.MouseButtons button)
         {
-            if (e.Button != Forms.MouseButtons.Left || !_dragging) return;
+            if (button != Forms.MouseButtons.Left || !_dragging) return;
             _dragging = false;
             if (_sel.Width < 4 || _sel.Height < 4) { var old = Dirty(); _sel = Rectangle.Empty; Repaint(old); return; }   // a click: keep selecting
             bool shift = (Native.GetAsyncKeyState(0x10) & 0x8000) != 0;   // physical state: the overlay never has keyboard focus
@@ -387,7 +449,7 @@ internal sealed class TextExtractor : IDisposable
 
         private void MovePointer(Point p)
         {
-            if (p == _pointer || _scripted) return;
+            if (p == _pointer) return;
             var old = Dirty();
             _pointer = p;
             Repaint(old);
