@@ -22,7 +22,27 @@ public partial class App : Application
     private const string DemoLauncherEventName = @"Local\aestoys.demo-launcher";
 
     private Mutex? _mutex;
-    private EventWaitHandle? _showEvent;
+    private const string PingEventName = @"Local\aestoys.ping";
+    private const string PongEventName = @"Local\aestoys.pong";
+    /// <summary>Set when this copy starts to exit: its listener threads stop taking signals at once.</summary>
+    private static readonly ManualResetEvent Quitting = new(false);
+
+    /// <summary>
+    /// Runs <paramref name="action"/> on the UI thread each time another copy signals the named event.
+    /// Stops listening as soon as this copy starts to exit, so a copy that is shutting down never
+    /// swallows a signal meant for the one that replaces it.
+    /// </summary>
+    private void Listen(string name, Action action, bool dropPending = false)
+    {
+        var evt = new EventWaitHandle(false, EventResetMode.AutoReset, name);
+        if (dropPending) evt.Reset();   // drop a request left over from before this copy started
+        new Thread(() =>
+        {
+            var handles = new WaitHandle[] { Quitting, evt };
+            while (WaitHandle.WaitAny(handles) == 1)
+                Dispatcher.BeginInvoke(action);
+        }) { IsBackground = true, Name = "listen " + name }.Start();
+    }
     private Forms.NotifyIcon? _tray;
     private MainWindow? _main;
 
@@ -175,84 +195,25 @@ public partial class App : Application
         ApplyFeatureSettings();
         DesktopController.ExplorerRestarted += OnExplorerRestarted;
 
-        _showEvent = new EventWaitHandle(false, EventResetMode.AutoReset, ShowEventName);
-        var listener = new Thread(() =>
-        {
-            while (_showEvent.WaitOne())
-                Dispatcher.BeginInvoke(ShowSettings);
-        }) { IsBackground = true };
-        listener.Start();
-
-        var demoEvent = new EventWaitHandle(false, EventResetMode.AutoReset, DemoEventName);
-        new Thread(() =>
-        {
-            while (demoEvent.WaitOne())
-                Dispatcher.BeginInvoke(() => AltTab?.Demo(3));
-        }) { IsBackground = true }.Start();
-        var demoAllEvent = new EventWaitHandle(false, EventResetMode.AutoReset, DemoAllEventName);
-        new Thread(() =>
-        {
-            while (demoAllEvent.WaitOne())
-                Dispatcher.BeginInvoke(() => AltTab?.Demo(3, allMonitors: true));
-        }) { IsBackground = true }.Start();
-        var demoMonitorsEvent = new EventWaitHandle(false, EventResetMode.AutoReset, DemoMonitorsEventName);
-        new Thread(() =>
-        {
-            while (demoMonitorsEvent.WaitOne())
-                Dispatcher.BeginInvoke(() => AltTab?.DemoMonitors());
-        }) { IsBackground = true }.Start();
-        var demoOcrEvent = new EventWaitHandle(false, EventResetMode.AutoReset, DemoOcrEventName);
-        new Thread(() =>
-        {
-            while (demoOcrEvent.WaitOne())
-                Dispatcher.BeginInvoke(() => Ocr?.Demo());
-        }) { IsBackground = true }.Start();
-
-        var exitEvent = new EventWaitHandle(false, EventResetMode.AutoReset, ExitEventName);
-        exitEvent.Reset();   // drop a request left over from before this copy started
-        new Thread(() =>
-        {
-            if (exitEvent.WaitOne()) Dispatcher.BeginInvoke(ExitApp);
-        }) { IsBackground = true }.Start();
-
-        var demoLauncherEvent = new EventWaitHandle(false, EventResetMode.AutoReset, DemoLauncherEventName);
-        new Thread(() =>
-        {
-            while (demoLauncherEvent.WaitOne())
-                Dispatcher.BeginInvoke(() => Launcher?.Demo(4));
-        }) { IsBackground = true }.Start();
-
-        var demoColorEvent = new EventWaitHandle(false, EventResetMode.AutoReset, DemoColorEventName);
+        Listen(ShowEventName, ShowSettings);
+        Listen(DemoEventName, () => AltTab?.Demo(3));
+        Listen(DemoAllEventName, () => AltTab?.Demo(3, allMonitors: true));
+        Listen(DemoMonitorsEventName, () => AltTab?.DemoMonitors());
+        Listen(DemoOcrEventName, () => Ocr?.Demo());
+        Listen(ExitEventName, ExitApp, dropPending: true);
+        Listen(DemoLauncherEventName, () => Launcher?.Demo(4));
         int demoZoom = 0;
-        new Thread(() =>
-        {
-            while (demoColorEvent.WaitOne())
-                Dispatcher.BeginInvoke(() => ColorPick?.Demo(demoZoom++ % 2 == 0 ? 0 : 2));
-        }) { IsBackground = true }.Start();
-
-        var trayDemoEvent = new EventWaitHandle(false, EventResetMode.AutoReset, DemoTrayMenuEventName);
-        new Thread(() => { while (trayDemoEvent.WaitOne()) Dispatcher.BeginInvoke(DemoTrayMenu); }) { IsBackground = true }.Start();
-        var clipboardEvent = new EventWaitHandle(false, EventResetMode.AutoReset, ClipboardEventName);
-        new Thread(() =>
-        {
-            while (clipboardEvent.WaitOne())
-                Dispatcher.BeginInvoke(() => Clips?.Show());
-        }) { IsBackground = true }.Start();
-
-        var demoZonesEvent = new EventWaitHandle(false, EventResetMode.AutoReset, DemoZonesEventName);
+        Listen(DemoColorEventName, () => ColorPick?.Demo(demoZoom++ % 2 == 0 ? 0 : 2));
+        Listen(DemoTrayMenuEventName, DemoTrayMenu);
+        Listen(ClipboardEventName, () => Clips?.Show());
         int zoneDemo = -1;
-        new Thread(() =>
-        {
-            while (demoZonesEvent.WaitOne())
-                Dispatcher.BeginInvoke(() => Zones?.Demo(zoneDemo++ % 3));
-        }) { IsBackground = true }.Start();
-
-        var colorEditorEvent = new EventWaitHandle(false, EventResetMode.AutoReset, ColorEditorEventName);
-        new Thread(() =>
-        {
-            while (colorEditorEvent.WaitOne())
-                Dispatcher.BeginInvoke(() => ColorPick?.OpenEditor());
-        }) { IsBackground = true }.Start();
+        Listen(DemoZonesEventName, () => Zones?.Demo(zoneDemo++ % 3));
+        Listen(ColorEditorEventName, () => ColorPick?.OpenEditor());
+        // Answers "are you alive?" from a copy that is starting, from the UI thread: a copy that is
+        // shutting down (or stuck doing so) doesn't answer, so the new one starts instead of
+        // handing over to it.
+        var pong = new EventWaitHandle(false, EventResetMode.AutoReset, PongEventName);
+        Listen(PingEventName, () => pong.Set());
 
         CreateTray();
 
@@ -491,54 +452,69 @@ public partial class App : Application
         return true;
     }
 
+    /// <summary>
+    /// Whether a working copy holds the single-instance mutex: it must answer a ping from its UI
+    /// thread. A copy that is exiting, or stuck in the kernel after exiting (it can't be killed and
+    /// keeps the mutex until a reboot), doesn't answer.
+    /// </summary>
     private static bool OtherInstanceAlive()
     {
-        int self = Environment.ProcessId;
-        foreach (var p in System.Diagnostics.Process.GetProcessesByName("aestoys"))
+        try
         {
-            try
-            {
-                if (p.Id == self || p.HasExited) continue;
-                return true;
-            }
-            catch { return true; }   // can't inspect it (e.g. elevated): assume it's real
-            finally { p.Dispose(); }
+            using var pong = new EventWaitHandle(false, EventResetMode.AutoReset, PongEventName);
+            pong.Reset();
+            if (!EventWaitHandle.TryOpenExisting(PingEventName, out var ping)) return false;
+            using (ping) ping.Set();
+            return pong.WaitOne(3000);
         }
-        return false;
+        catch { return true; }
     }
 
     internal void ExitApp()
     {
+        Quitting.Set();
+        Log("exit: start");
         DisposeFeatures();
         if (_tray is not null) { _tray.Visible = false; _tray.Dispose(); }
+        Log("exit: features and tray disposed, shutting down");
         Shutdown();
     }
 
     private static void DisposeFeatures()
     {
-        try { AltTab?.Dispose(); } catch { }
-        try { Desktops?.Dispose(); } catch { }
-        try { Placement?.Dispose(); } catch { }
-        try { Launcher?.Dispose(); } catch { }
-        try { OnTop?.Dispose(); } catch { }
-        try { ColorPick?.Dispose(); } catch { }
-        try { Ocr?.Dispose(); } catch { }
-        try { Crop?.Dispose(); } catch { }
-        try { Zones?.Dispose(); } catch { }
-        try { Clips?.Dispose(); } catch { }
-        try { Glass?.Dispose(); } catch { }
-        try { Eyes?.Dispose(); } catch { }
-        try { Awake?.Dispose(); } catch { }
-        try { Mouse?.Dispose(); } catch { }
-        try { Hook?.Dispose(); } catch { }
+        static void Step(string what, Action dispose)
+        {
+            long t = System.Diagnostics.Stopwatch.GetTimestamp();
+            try { dispose(); } catch (Exception e) { Log($"exit: {what} threw {e.GetType().Name}"); }
+            double ms = System.Diagnostics.Stopwatch.GetElapsedTime(t).TotalMilliseconds;
+            if (ms > 50) Log($"exit: {what} took {ms:0} ms");
+        }
+        Step("alt-tab", () => AltTab?.Dispose());
+        Step("desktops", () => Desktops?.Dispose());
+        Step("placement", () => Placement?.Dispose());
+        Step("launcher", () => Launcher?.Dispose());
+        Step("on-top", () => OnTop?.Dispose());
+        Step("color picker", () => ColorPick?.Dispose());
+        Step("ocr", () => Ocr?.Dispose());
+        Step("crop", () => Crop?.Dispose());
+        Step("zones", () => Zones?.Dispose());
+        Step("clipboard", () => Clips?.Dispose());
+        Step("glass", () => Glass?.Dispose());
+        Step("eyes", () => Eyes?.Dispose());
+        Step("awake", () => Awake?.Dispose());
+        Step("mouse hook", () => Mouse?.Dispose());
+        Step("keyboard hook", () => Hook?.Dispose());
         AltTab = null; Desktops = null; Placement = null; Launcher = null; Hook = null;
         OnTop = null; Awake = null; Mouse = null; Hotkeys = null; ColorPick = null; Ocr = null; Crop = null; Zones = null; Grab = null; Clips = null; Glass = null; Eyes = null;
     }
 
     protected override void OnExit(ExitEventArgs e)
     {
+        Quitting.Set();
         DisposeFeatures();
         _tray?.Dispose();
         base.OnExit(e);
+        if (_mutex is not null) Log("exit: OnExit done");
+        AppDomain.CurrentDomain.ProcessExit += (_, _) => { if (_mutex is not null) Log("exit: process exit"); };
     }
 }
