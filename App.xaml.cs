@@ -276,7 +276,7 @@ public partial class App : Application
         menu.Items.Add(awake);
         menu.Opening += (_, _) => FillAwakeMenu(awake);
         FillAwakeMenu(awake);
-        var eyes = new Forms.ToolStripMenuItem("Eye rest reminders") { CheckOnClick = true }.Icon(Interop.TrayMenuStyle.Eye);
+        var eyes = new Forms.ToolStripMenuItem("Eye rest reminders") { CheckOnClick = true, Name = Toggle }.Icon(Interop.TrayMenuStyle.Eye);
         eyes.Click += (_, _) => { Settings.Tools.EyeRest.Enabled = eyes.Checked; Settings.Save(); ApplyFeatureSettings(); };
         menu.Items.Add(eyes);
         menu.Opening += (_, _) =>
@@ -287,6 +287,8 @@ public partial class App : Application
         menu.Items.Add(new Forms.ToolStripSeparator());
         menu.Items.Add(new Forms.ToolStripMenuItem("Exit", null, (_, _) => ExitApp()).Icon(Interop.TrayMenuStyle.Exit));
         Interop.TrayMenuStyle.Apply(menu);
+        KeepOpenOnToggle(menu);
+        KeepOpenOnToggle(awake.DropDown);
 
         _tray = new Forms.NotifyIcon
         {
@@ -308,34 +310,101 @@ public partial class App : Application
         var screens = Forms.Screen.AllScreens;
         var area = screens[_demoTrayCount++ % screens.Length].WorkingArea;
         menu.Show(new System.Drawing.Point(area.Right - 420, area.Bottom - 10), Forms.ToolStripDropDownDirection.AboveRight);
-        if (menu.Items.Count > 1 && menu.Items[1] is Forms.ToolStripMenuItem awake) { awake.Select(); awake.ShowDropDown(); }
+        if (menu.Items.Count > 1 && menu.Items[1] is Forms.ToolStripMenuItem awake)
+        {
+            awake.Select(); awake.ShowDropDown();
+            // Click "Keep screen on" twice (back to where it was) and check both menus stay open.
+            if (awake.DropDownItems.OfType<Forms.ToolStripMenuItem>().LastOrDefault() is { } display)
+            {
+                int n = 0;
+                var t = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(700) };
+                t.Tick += (_, _) =>
+                {
+                    if (n++ == 2) { t.Stop(); menu.Close(); return; }
+                    bool before = display.Checked;
+                    display.Select();   // as if the mouse were over it
+                    display.PerformClick();
+                    Dispatcher.BeginInvoke(() => Log($"tray demo: clicked '{display.Text}' {before}->{display.Checked}, menu open={menu.Visible}, submenu open={awake.DropDown.Visible}"),
+                        System.Windows.Threading.DispatcherPriority.ContextIdle);
+                };
+                t.Start();
+            }
+        }
     }
 
-    /// <summary>Keep awake submenu: the current state is checked, and picking a mode switches the feature on.</summary>
+    /// <summary>Marks a tray menu item that switches something on or off: clicking it leaves the menu open.</summary>
+    private const string Toggle = "toggle";
+    private static bool _keepMenuOpen;
+
+    /// <summary>
+    /// A click on a toggle item flips its check mark and the menu stays open (a click inside the
+    /// Keep awake submenu would otherwise close the submenu and the menu under it).
+    /// </summary>
+    private static void KeepOpenOnToggle(Forms.ToolStripDropDown dropDown)
+    {
+        // WinForms starts closing the menus before it raises Click, so decide here: the item being
+        // clicked is the highlighted one (under the mouse, or picked with the keyboard). A click in
+        // the submenu also closes the menu under it, with the same reason.
+        dropDown.Closing += (_, e) =>
+        {
+            // Right after a toggle click WinForms also reports a focus change to the menu under the
+            // submenu; ignore that too (only in that moment, so clicking elsewhere still closes it).
+            if (_keepMenuOpen && e.CloseReason == Forms.ToolStripDropDownCloseReason.AppFocusChange) { e.Cancel = true; return; }
+            if (e.CloseReason != Forms.ToolStripDropDownCloseReason.ItemClicked) return;
+            if (!_keepMenuOpen && !dropDown.Items.OfType<Forms.ToolStripItem>().Any(i => i.Selected && i.Name == Toggle)) return;
+            e.Cancel = true;
+            if (_keepMenuOpen) return;
+            _keepMenuOpen = true;
+            Current.Dispatcher.BeginInvoke(() => _keepMenuOpen = false, System.Windows.Threading.DispatcherPriority.Background);
+        };
+    }
+
+    /// <summary>The timed Keep awake choice last picked, checked while that timer runs.</summary>
+    private static string? _awakeTimedChoice;
+
+    /// <summary>
+    /// Keep awake submenu: the current state is checked, and picking a mode switches the feature on.
+    /// The menu stays open after a pick, so the checks and the status line update in place.
+    /// </summary>
     private static void FillAwakeMenu(Forms.ToolStripMenuItem root)
     {
         root.DropDownItems.Clear();
         var s = Settings.Tools.Awake;
         root.Visible = Awake is not null;
         if (Awake is null) return;
-        root.Checked = Awake.Active;
-        void Item(string text, bool check, Action act)
+        var modes = new System.Collections.Generic.List<(Forms.ToolStripMenuItem Item, Func<bool> IsOn)>();
+        // Always present (so the submenu keeps its size when the state changes): what's happening now.
+        var info = new Forms.ToolStripMenuItem { Enabled = false };
+        root.DropDownItems.Add(info);
+        root.DropDownItems.Add(new Forms.ToolStripSeparator());
+        var display = new Forms.ToolStripMenuItem("Keep screen on") { Name = Toggle, CheckOnClick = true }.Icon(Interop.TrayMenuStyle.Screen);
+
+        void Refresh()
         {
-            var i = new Forms.ToolStripMenuItem(text) { Checked = check };
-            i.Click += (_, _) => { s.Enabled = true; act(); };
+            root.Checked = Awake.Active;
+            info.Text = Awake.Active ? Awake.Describe() : "The PC sleeps as usual";
+            foreach (var (item, isOn) in modes) item.Checked = isOn();
+            display.Checked = s.KeepDisplayOn;
+        }
+        void Item(string text, Func<bool> isOn, Action act)
+        {
+            var i = new Forms.ToolStripMenuItem(text) { Name = Toggle };
+            i.Click += (_, _) => { s.Enabled = true; act(); _awakeTimedChoice = s.Mode == AwakeMode.Timed ? text : null; Refresh(); };
+            modes.Add((i, isOn));
             root.DropDownItems.Add(i);
         }
-        if (Awake.Active) { var info = new Forms.ToolStripMenuItem(Awake.Describe()) { Enabled = false }; root.DropDownItems.Add(info); root.DropDownItems.Add(new Forms.ToolStripSeparator()); }
-        Item("Off", !Awake.Active, Awake.SetOff);
-        Item("Indefinitely", s.Enabled && s.Mode == AwakeMode.Indefinite, Awake.SetIndefinite);
-        Item("For 30 minutes", false, () => Awake.SetFor(TimeSpan.FromMinutes(30)));
-        Item("For 1 hour", false, () => Awake.SetFor(TimeSpan.FromHours(1)));
-        Item("For 2 hours", false, () => Awake.SetFor(TimeSpan.FromHours(2)));
-        Item("For 4 hours", false, () => Awake.SetFor(TimeSpan.FromHours(4)));
+        bool Timed(string text) => Awake.Active && s.Mode == AwakeMode.Timed && _awakeTimedChoice == text;
+
+        Item("Off", () => !Awake.Active, Awake.SetOff);
+        Item("Indefinitely", () => Awake.Active && s.Mode == AwakeMode.Indefinite, Awake.SetIndefinite);
+        Item("For 30 minutes", () => Timed("For 30 minutes"), () => Awake.SetFor(TimeSpan.FromMinutes(30)));
+        Item("For 1 hour", () => Timed("For 1 hour"), () => Awake.SetFor(TimeSpan.FromHours(1)));
+        Item("For 2 hours", () => Timed("For 2 hours"), () => Awake.SetFor(TimeSpan.FromHours(2)));
+        Item("For 4 hours", () => Timed("For 4 hours"), () => Awake.SetFor(TimeSpan.FromHours(4)));
         root.DropDownItems.Add(new Forms.ToolStripSeparator());
-        var display = new Forms.ToolStripMenuItem("Keep screen on") { Checked = s.KeepDisplayOn }.Icon(Interop.TrayMenuStyle.Screen);
-        display.Click += (_, _) => Awake.SetKeepDisplayOn(!s.KeepDisplayOn);
+        display.Click += (_, _) => { Awake.SetKeepDisplayOn(!s.KeepDisplayOn); Refresh(); };
         root.DropDownItems.Add(display);
+        Refresh();
     }
 
     internal void ShowSettings()
