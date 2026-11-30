@@ -20,8 +20,6 @@ public sealed class SwitchItem
 
 internal static class WindowEnumerator
 {
-    private static readonly uint OwnPid = (uint)Environment.ProcessId;
-
     /// <summary>Returns Alt+Tab-eligible windows on <paramref name="monitor"/>, in z-order (most recent first).</summary>
     public static List<SwitchItem> GetWindows(IntPtr monitor, bool includeMinimized)
     {
@@ -49,9 +47,8 @@ internal static class WindowEnumerator
     {
         if (!Native.IsWindowVisible(hwnd)) return false;
 
-        Native.GetWindowThreadProcessId(hwnd, out uint pid);
-        if (pid == OwnPid) return false;
-
+        // aestoys's own windows (Settings, Locksmith, the colour editor) are listed like any app's;
+        // its switchers and overlays are tool or owned windows, which the rules below leave out.
         long ex = Native.GetWindowLongPtr(hwnd, Native.GWL_EXSTYLE).ToInt64();
         long style = Native.GetWindowLongPtr(hwnd, Native.GWL_STYLE).ToInt64();
         bool appWindow = (ex & Native.WS_EX_APPWINDOW) != 0;
