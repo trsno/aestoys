@@ -11,7 +11,8 @@ namespace Aestoys.Interop;
 /// Windows 11 look for the tray menu: follows the taskbar's light/dark setting, rounded corners,
 /// rounded highlights, Fluent icons. Every row in the main menu and submenus uses the same columns:
 /// [icon, or a dot for the chosen option] [text] [badge] [chevron].
-/// A checked item with an icon is a switch that is on and shows an "On" badge;
+/// A checked item with an icon is a switch that is on and shows an "On" badge (give it CheckOnClick
+/// and clicking it toggles the badge while the menu stays open);
 /// a checked item without one is the chosen option of a group and shows a dot.
 /// Put an icon on an item with <see cref="Icon"/>.
 /// </summary>
@@ -42,8 +43,19 @@ internal static class TrayMenuStyle
         var renderer = new Renderer();
         menu.ShowItemToolTips = true;
         menu.Opening += (_, _) => { renderer.Refresh(); Style(menu, renderer); };
+        // Clicking a switch flips its "On" badge and leaves the menu open, like the Windows quick settings.
+        ToolStripItem? clicked = null;
+        menu.ItemClicked += (_, e) => clicked = e.ClickedItem;
+        menu.Closing += (_, e) =>
+        {
+            if (e.CloseReason == ToolStripDropDownCloseReason.ItemClicked && IsSwitch(clicked)) e.Cancel = true;
+            clicked = null;
+        };
         Style(menu, renderer);
     }
+
+    /// <summary>An item with an icon and CheckOnClick: toggles in place instead of closing the menu.</summary>
+    private static bool IsSwitch(ToolStripItem? item) => item is ToolStripMenuItem { CheckOnClick: true } && item.Tag is string;
 
     /// <summary>
     /// A drop-down keeps the DPI of the monitor it was last shown on and only takes the new one once
@@ -112,7 +124,7 @@ internal static class TrayMenuStyle
         {
             if (item is ToolStripSeparator || !item.Available) continue;
             int w = D(TextX) + TextRenderer.MeasureText(item.Text ?? "", r.FontFor(menu.DeviceDpi)).Width;
-            if (Badge(item)) w += D(10) + r.BadgeWidth(menu);
+            if (Badge(item) || IsSwitch(item)) w += D(10) + r.BadgeWidth(menu);   // room for the badge even while off
             w += item is ToolStripMenuItem { HasDropDownItems: true } ? D(ChevronCol) : D(RightPad);
             width = Math.Max(width, w + D(Inset));
         }
