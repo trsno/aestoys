@@ -108,12 +108,8 @@ internal static class SettingsStyle
 
         switch (card)
         {
-            // A switch as the card's content: room where an expander has its arrow (the divider is for expanders only).
-            case CardControl { Content: ToggleSwitch t } c:
-                c.Content = null;
-                t.Margin = new Thickness(0, 0, 30, 0);
-                c.Content = t;   // no divider: there's no expand arrow to separate it from
-                break;
+            // A switch as the card's content stays at the right edge, as in Windows Settings: it
+            // isn't lined up with the switches of expanders, which sit left of their arrow.
             // A switch in an expander's header grid.
             case CardExpander { Header: Grid g }:
                 foreach (var t in g.Children.OfType<ToggleSwitch>().ToList())
