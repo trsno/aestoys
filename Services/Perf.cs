@@ -15,8 +15,9 @@ internal static class Perf
 {
     public static volatile bool Enabled;
     private static readonly ConcurrentQueue<string> Pending = new();
-    private static readonly Timer Writer = new(_ => Flush(), null, 500, 500);
+    private static readonly Timer Writer = new(_ => Flush(), null, Timeout.Infinite, Timeout.Infinite);
     private static readonly object Gate = new();
+    private static int _scheduled;
 
     public static long Now => Stopwatch.GetTimestamp();
     public static double Ms(long since) => Stopwatch.GetElapsedTime(since).TotalMilliseconds;
@@ -25,11 +26,12 @@ internal static class Perf
     {
         if (!Enabled) return;
         Pending.Enqueue($"{DateTime.Now:HH:mm:ss.fff} {message}");
-        GC.KeepAlive(Writer);
+        if (Interlocked.Exchange(ref _scheduled, 1) == 0) Writer.Change(500, Timeout.Infinite);   // one write per half second, only while logging
     }
 
     public static void Flush()
     {
+        Interlocked.Exchange(ref _scheduled, 0);
         if (Pending.IsEmpty) return;
         lock (Gate)
         {

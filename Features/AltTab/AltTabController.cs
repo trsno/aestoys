@@ -180,9 +180,11 @@ internal sealed class AltTabController : IDisposable
         if (monitors.Count == 0) return;
         monitors.Add(monitors[0]);
         Perf.Enabled = true;
-        // A/B: alternate runs force full quality, so Automatic can be compared with it.
-        CoverflowWindow.DemoForceQuality = _demoVariant++ % 2 == 0;
-        Perf.Log($"=== variant {(CoverflowWindow.DemoForceQuality ? "A-quality" : "B-auto")}");
+        // A/B: alternate runs force full quality, so Automatic can be compared with it. A file
+        // named demo-speed next to the settings forces the fast mode instead (for screenshots).
+        bool speed = System.IO.File.Exists(System.IO.Path.Combine(AppSettings.Dir, "demo-speed"));
+        CoverflowWindow.DemoForce = speed ? CoverflowPerformance.Speed : _demoVariant++ % 2 == 0 ? CoverflowPerformance.Quality : null;
+        Perf.Log($"=== variant {(speed ? "C-speed" : CoverflowWindow.DemoForce is null ? "B-auto" : "A-quality")}");
         Perf.Log($"=== demo-monitors, build {System.IO.File.GetLastWriteTime(Environment.ProcessPath!):HH:mm:ss}, pid {Environment.ProcessId}");
         int step = 0;
         var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(1)};
@@ -190,7 +192,7 @@ internal sealed class AltTabController : IDisposable
         {
             int round = step / 3, phase = step % 3;
             step++;
-            if (round >= monitors.Count) { timer.Stop(); Perf.Enabled = false; return; }
+            if (round >= monitors.Count) { timer.Stop(); CoverflowWindow.DemoForce = null; Perf.Enabled = false; return; }
             timer.Interval = TimeSpan.FromMilliseconds(phase == 0 ? 700 : phase == 1 ? 700 : 500);
             switch (phase)
             {
@@ -201,7 +203,9 @@ internal sealed class AltTabController : IDisposable
                     if (_items.Count < 2) _items = WindowEnumerator.GetWindows(IntPtr.Zero, _settings.IncludeMinimized);
                     _index = _items.Count > 1 ? 1 : 0;
                     Perf.Log($"--- demo monitor {round}: {_items.Count} windows");
-                    ShowOverlay();
+                    CpuLoad.Mark();          // as Begin does: the load is read over the show delay
+                    _showDelay.Stop();
+                    _showDelay.Start();
                     break;
                 case 1: Move(1); break;
                 case 2:
@@ -210,7 +214,6 @@ internal sealed class AltTabController : IDisposable
                     _active = false;
                     int fg = _items.FindIndex(i => i.Hwnd == Native.GetForegroundWindow());
                     if (fg >= 0) { _index = fg; Perf.Log("demo: commit"); Commit(); } else Cancel();
-                    CpuLoad.Mark();   // like Begin: the next open reads the load since here
                     break;
             }
         };

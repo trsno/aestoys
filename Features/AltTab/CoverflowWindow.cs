@@ -145,8 +145,8 @@ internal sealed class CoverflowWindow : Window, ISwitcherView
     //  - busy: all cores more than 60 % in use since Alt+Tab was pressed (stays light until < 45 %),
     //  - or the last full-quality open stuttered anyway (a game, the GPU busy): light for 30 s.
 
-    /// <summary>Demo A/B: force full quality on this run.</summary>
-    internal static bool DemoForceQuality;
+    /// <summary>Demo A/B: force a mode on this run (null: the setting).</summary>
+    internal static CoverflowPerformance? DemoForce;
 
     private const double BusyOn = 0.60, BusyOff = 0.45;
     private const int StutterFrames = 3;          // slow frames in one full-quality open
@@ -158,7 +158,7 @@ internal sealed class CoverflowWindow : Window, ISwitcherView
 
     private bool ChooseLight()
     {
-        var mode = DemoForceQuality ? CoverflowPerformance.Quality : S.Performance;
+        var mode = DemoForce ?? S.Performance;
         if (mode != CoverflowPerformance.Auto)
         {
             Perf.Log($"  effects: {(mode == CoverflowPerformance.Speed ? "light" : "full")} ({mode})");
@@ -209,8 +209,7 @@ internal sealed class CoverflowWindow : Window, ISwitcherView
         Native.SetWindowPos(_hwnd, IntPtr.Zero, mon.Left, mon.Top, 0, 0, Native.SWP_NOSIZE | Native.SWP_NOZORDER | Native.SWP_NOACTIVATE);
         if (!reopen) Show();
         LogState("after Show");
-        _light = ChooseLight();
-        _stutters = 0;
+        if (!reopen) { _light = ChooseLight(); _stutters = 0; }
         ApplyEffects();
         Native.SetWindowPos(_hwnd, IntPtr.Zero, mon.Left, mon.Top, mon.Width, mon.Height, Native.SWP_NOZORDER | Native.SWP_NOACTIVATE);
         double dip = VisualTreeHelper.GetDpi(this).PixelsPerDip;
@@ -262,13 +261,8 @@ internal sealed class CoverflowWindow : Window, ISwitcherView
         StartAnimation();
         LogState($"built {Perf.Ms(t0):0.0} ms");
 
-        // Fresh snapshots are taken once the opening animation has settled: PrintWindow makes DWM
-        // draw each window, and doing that during the animation is what stalled its first frames.
-        // The last snapshot (or a placeholder) shows until then.
-        _captureOn = mon;
+        StartCaptures(mon);
     }
-
-    private Native.RECT? _captureOn;
 
     /// <summary>
     /// Refreshes the snapshots on two worker threads, nearest to the selection first, so the UI
@@ -333,7 +327,6 @@ internal sealed class CoverflowWindow : Window, ISwitcherView
         // Cloak first: hiding is then instant, and the stale scene is never shown again.
         Cloak(true);
         _uncloakIn = 0;
-        _captureOn = null;
         _textures.Clear();
         Hide();
         ClearScene();
@@ -672,7 +665,6 @@ internal sealed class CoverflowWindow : Window, ISwitcherView
         if (_animStart == 0 && _uncloakIn == 0) _animStart = now;
         bool done = Apply(_animStart == 0 ? 0 : System.Diagnostics.Stopwatch.GetElapsedTime(_animStart).TotalSeconds);
         _settled = done && _uncloakIn == 0;
-        if (_settled && _captureOn is { } mon) { _captureOn = null; StartCaptures(mon); }
         if (done && _uncloakIn == 0 && _textures.Count == 0) StopAnimation();
     }
 
