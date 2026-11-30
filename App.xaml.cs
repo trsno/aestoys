@@ -129,7 +129,8 @@ public partial class App : Application
             bool demoTray = e.Args.Contains("--demo-traymenu", StringComparer.OrdinalIgnoreCase);
             bool demoMonitors = e.Args.Contains("--demo-monitors", StringComparer.OrdinalIgnoreCase);
             bool demoOcr = e.Args.Contains("--demo-ocr", StringComparer.OrdinalIgnoreCase);
-            string evt = demoOcr ? DemoOcrEventName : demoMonitors ? DemoMonitorsEventName : demoTray ? DemoTrayMenuEventName : clipboard ? ClipboardEventName : demoZones ? DemoZonesEventName : colorEditor ? ColorEditorEventName : demoColor ? DemoColorEventName : demoLauncher ? DemoLauncherEventName : demoAll ? DemoAllEventName : demo ? DemoEventName : ShowEventName;
+            bool demoGrab = e.Args.Contains("--demo-grab", StringComparer.OrdinalIgnoreCase);
+            string evt = demoGrab ? @"Local\aestoys.demo-grab" : demoOcr ? DemoOcrEventName : demoMonitors ? DemoMonitorsEventName : demoTray ? DemoTrayMenuEventName : clipboard ? ClipboardEventName : demoZones ? DemoZonesEventName : colorEditor ? ColorEditorEventName : demoColor ? DemoColorEventName : demoLauncher ? DemoLauncherEventName : demoAll ? DemoAllEventName : demo ? DemoEventName : ShowEventName;
             try { EventWaitHandle.OpenExisting(evt).Set(); } catch { }
             _mutex = null;
             Shutdown();
@@ -209,6 +210,14 @@ public partial class App : Application
         int zoneDemo = -1;
         Listen(DemoZonesEventName, () => Zones?.Demo(zoneDemo++ % 3));
         Listen(ColorEditorEventName, () => ColorPick?.OpenEditor());
+        // --demo-grab: drag a window (title from the demo-grab file, else "WINDOW 1") the old and the new way.
+        Listen(@"Local\aestoys.demo-grab", () =>
+        {
+            string f = System.IO.Path.Combine(AppSettings.Dir, "demo-grab");
+            string[] parts = (System.IO.File.Exists(f) ? System.IO.File.ReadAllText(f) : "").Split('|', StringSplitOptions.TrimEntries);
+            bool[] modes = parts.Length > 2 ? parts[2].Split(',').Select(m => m == "old").ToArray() : [true, false, true, false];
+            Grab?.Demo(parts[0].Length > 0 ? parts[0] : "WINDOW 1", parts.Length > 1 && int.TryParse(parts[1], out int hz) ? hz : 1000, modes, parts.Length > 3 && parts[3] == "resize");
+        });
         // Answers "are you alive?" from a copy that is starting, from the UI thread: a copy that is
         // shutting down (or stuck doing so) doesn't answer, so the new one starts instead of
         // handing over to it.

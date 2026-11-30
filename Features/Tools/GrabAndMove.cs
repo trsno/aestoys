@@ -1,5 +1,6 @@
 using System;
 using System.Runtime.InteropServices;
+using System.Threading;
 using System.Windows.Threading;
 using Aestoys.Interop;
 using Aestoys.Services;
@@ -12,8 +13,10 @@ namespace Aestoys.Features.Tools;
 /// A press only becomes a drag after the system drag distance; if the button comes up first, the
 /// click is replayed so ordinary Win+clicks still work. Maximised windows are restored on the
 /// first move, keeping the grab point in proportion. Win is masked afterwards so Start doesn't open.
-/// All work happens on the mouse-hook thread with asynchronous window moves, so a hung app can't
-/// stall the mouse.
+/// The mouse-hook thread only works out where the window should be; one mover thread applies the
+/// newest position with a blocking SetWindowPos. So at most one move is in flight, positions the
+/// app can't keep up with are skipped rather than queued (the window never trails behind the
+/// cursor), and a hung app can't stall the mouse.
 /// </summary>
 internal sealed class GrabAndMove
 {
@@ -39,6 +42,21 @@ internal sealed class GrabAndMove
     private int _handleX, _handleY;          // -1 left/top edge, 0 none, 1 right/bottom edge
     private bool _wasMaximized;
 
+    // Mover thread: the newest wanted position, handed over from the hook thread.
+    private readonly object _gate = new();
+    private readonly AutoResetEvent _wake = new(false);
+    private IntPtr _wantHwnd;
+    private Native.RECT _want;
+    private uint _wantFlags;
+    private bool _hasWant, _wantRestore;
+    /// <summary>Demo A/B: the old way, an asynchronous SetWindowPos per mouse event.</summary>
+    internal static volatile bool Legacy;
+
+    // Per-drag numbers, logged when the drag ends.
+    private int _events, _applied;
+    private long _dragStart, _releasedAt;
+    private double _worstHook, _worstApply;
+
     private GrabAndMoveSettings S => _settings.Tools.GrabAndMove;
 
     public GrabAndMove(AppSettings settings, KeyboardHook keyboard, MouseHook mouse)
@@ -47,6 +65,65 @@ internal sealed class GrabAndMove
         _ui = Dispatcher.CurrentDispatcher;
         keyboard.Add(OnKey);
         mouse.Add(OnMouse);
+        new Thread(MoverLoop) { IsBackground = true, Name = "aestoys grab mover", Priority = ThreadPriority.AboveNormal }.Start();
+    }
+
+    private void MoverLoop()
+    {
+        while (_wake.WaitOne())
+        {
+            while (true)
+            {
+                IntPtr hwnd; Native.RECT r; uint flags; bool restore;
+                lock (_gate)
+                {
+                    if (!_hasWant) break;
+                    _hasWant = false;
+                    hwnd = _wantHwnd; r = _want; flags = _wantFlags; restore = _wantRestore; _wantRestore = false;
+                }
+                long t = Perf.Now;
+                // Un-maximise on this thread too, so it can't land after a move and undo it.
+                if (restore) Native.ShowWindow(hwnd, 1 /* SW_SHOWNORMAL */);   // gives it its normal size; the move only places it
+                Native.SetWindowPos(hwnd, IntPtr.Zero, r.Left, r.Top, r.Width, r.Height, flags);
+                double ms = Perf.Ms(t);
+                if (ms > _worstApply) _worstApply = ms;
+                _applied++;
+            }
+            if (_releasedAt != 0) LogDrag();
+        }
+    }
+
+    /// <summary>Hands the newest position to the mover (or, in the legacy demo mode, moves at once).</summary>
+    private void Want(Native.RECT r, uint flags, bool restore = false)
+    {
+        if (Legacy)
+        {
+            if (restore) ShowWindowAsync(_target, 1 /* SW_SHOWNORMAL */);
+            Native.SetWindowPos(_target, IntPtr.Zero, r.Left, r.Top, r.Width, r.Height, flags | SWP_ASYNC);
+            _applied++;
+            return;
+        }
+        lock (_gate) { _wantHwnd = _target; _want = r; _wantFlags = flags; _hasWant = true; _wantRestore |= restore; }
+        _wake.Set();
+    }
+
+    private void EndDrag()
+    {
+        bool dragged = _mode is Mode.Moving or Mode.Resizing;
+        _mode = Mode.None;
+        if (!dragged) return;
+        _releasedAt = Perf.Now;
+        _wake.Set();   // the mover logs once it has applied the last position
+    }
+
+    private void LogDrag()
+    {
+        double secs = Math.Max(0.001, (_releasedAt - _dragStart) / (double)System.Diagnostics.Stopwatch.Frequency);
+        string line = $"grab: {_events} mouse events ({_events / secs:0}/s), {_applied} moves applied, worst hook {_worstHook:0.00} ms, " +
+                      $"worst move {_worstApply:0.0} ms, settled {Perf.Ms(_releasedAt):0.0} ms after release{(Legacy ? " [legacy]" : "")}";
+        _releasedAt = 0;
+        bool was = Perf.Enabled;
+        Perf.Enabled = true; Perf.Log(line); Perf.Enabled = was;
     }
 
     private bool ModifierDown => S.Modifier == GrabModifier.Win ? _winDown : _altDown;
@@ -67,7 +144,7 @@ internal sealed class GrabAndMove
             _usedModifier = false;
             Native.SendKeys((Native.VK_DUMMY, false), (Native.VK_DUMMY, true));
         }
-        if (ours && _mode != Mode.None) _mode = Mode.None;   // let go of the key: drop the drag
+        if (ours && _mode != Mode.None) EndDrag();   // let go of the key: drop the drag
         return false;
     }
 
@@ -88,7 +165,11 @@ internal sealed class GrabAndMove
 
             case MouseHook.WM_MOUSEMOVE:
                 if (_mode == Mode.None) return false;
+                long t = Perf.Now;
                 Move(pt);
+                double ms = Perf.Ms(t);
+                if (ms > _worstHook) _worstHook = ms;
+                _events++;
                 return false;
 
             case MouseHook.WM_LBUTTONUP or MouseHook.WM_RBUTTONUP:
@@ -97,7 +178,7 @@ internal sealed class GrabAndMove
                 bool rightMode = _mode is Mode.PendingResize or Mode.Resizing;
                 if (rightUp != rightMode) return false;
                 var was = _mode;
-                _mode = Mode.None;
+                EndDrag();
                 if (was is Mode.PendingMove or Mode.PendingResize)
                     MouseHook.SendClick(rightUp ? 2 : 1);   // no drag happened: give the app its click
                 return true;
@@ -151,19 +232,21 @@ internal sealed class GrabAndMove
     {
         if (!Native.IsWindow(_target)) { _mode = Mode.None; return; }
         int dx = pt.X - _press.X, dy = pt.Y - _press.Y;
+        bool restored = false;
         if (_mode is Mode.PendingMove or Mode.PendingResize)
         {
             if (Math.Abs(dx) < Win32.GetSystemMetrics(68 /* SM_CXDRAG */) && Math.Abs(dy) < Win32.GetSystemMetrics(69 /* SM_CYDRAG */)) return;
             _mode = _mode == Mode.PendingMove ? Mode.Moving : Mode.Resizing;
+            _events = _applied = 0; _worstHook = _worstApply = 0; _dragStart = Perf.Now;
             IntPtr target = _target;
             _ui.BeginInvoke(() => Native.SetForegroundWindow(target));
-            if (_mode == Mode.Moving && _wasMaximized) RestoreForDrag();
+            if (_mode == Mode.Moving && _wasMaximized) { RestoreForDrag(); restored = true; }
         }
 
         var r = _startRect;
         if (_mode == Mode.Moving)
         {
-            Native.SetWindowPos(_target, IntPtr.Zero, r.Left + dx, r.Top + dy, 0, 0, SWP_ASYNC | SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOSIZE);
+            Want(new Native.RECT { Left = r.Left + dx, Top = r.Top + dy, Right = r.Right + dx, Bottom = r.Bottom + dy }, SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOSIZE, restored);
             return;
         }
 
@@ -173,7 +256,79 @@ internal sealed class GrabAndMove
         int minW = Win32.GetSystemMetrics(34 /* SM_CXMINTRACK */), minH = Win32.GetSystemMetrics(35 /* SM_CYMINTRACK */);
         if (right - left < minW) { if (_handleX < 0) left = right - minW; else right = left + minW; }
         if (bottom - top < minH) { if (_handleY < 0) top = bottom - minH; else bottom = top + minH; }
-        Native.SetWindowPos(_target, IntPtr.Zero, left, top, right - left, bottom - top, SWP_ASYNC | SWP_NOZORDER | SWP_NOACTIVATE);
+        Want(new Native.RECT { Left = left, Top = top, Right = right, Bottom = bottom }, SWP_NOZORDER | SWP_NOACTIVATE);
+    }
+
+    /// <summary>
+    /// Demo: drags the window whose title contains <paramref name="title"/> along a loop for 2 s,
+    /// calling the real move path at <paramref name="hz"/> events a second (no input is injected),
+    /// alternating the old way and the new, and logs each.
+    /// </summary>
+    internal void Demo(string title, int hz, bool[] modes, bool resize = false)
+    {
+        IntPtr found = IntPtr.Zero;
+        Native.EnumWindows((h, _) =>
+        {
+            if (Native.IsWindowVisible(h) && Native.GetWindowTitle(h).Contains(title, StringComparison.OrdinalIgnoreCase)) { found = h; return false; }
+            return true;
+        }, IntPtr.Zero);
+        Perf.Enabled = true;
+        if (found == IntPtr.Zero) { Perf.Enabled = true; Perf.Log($"grab demo: no window titled *{title}*"); Perf.Enabled = false; return; }
+        new Thread(() =>
+        {
+            foreach (bool legacy in modes)
+            {
+                Legacy = legacy;
+                Native.GetWindowRect(found, out var start);
+                _target = found; _startRect = start; _wasMaximized = Win32.IsZoomed(found);
+                _press = new Native.POINT { X = start.Left + 100, Y = start.Top + 20 };
+                _mode = resize ? Mode.Resizing : _wasMaximized ? Mode.PendingMove : Mode.Moving;   // a maximised one is restored on the first move
+                if (resize) { _handleX = 1; _handleY = 1; }
+                _events = _applied = 0; _worstHook = _worstApply = 0; _dragStart = Perf.Now;
+                long period = System.Diagnostics.Stopwatch.Frequency / hz, next = Perf.Now;
+                int n = hz * 2;
+                for (int i = 0; i <= n; i++)
+                {
+                    while (Perf.Now < next) Thread.SpinWait(50);
+                    next += period;
+                    double a = 2 * Math.PI * i / n;
+                    var pt = new Native.POINT { X = _press.X + (int)(300 * Math.Sin(a)), Y = _press.Y + (int)(150 * (1 - Math.Cos(a))) };
+                    long t = Perf.Now;
+                    Move(pt);
+                    double ms = Perf.Ms(t);
+                    if (ms > _worstHook) _worstHook = ms;
+                    _events++;
+                }
+                if (legacy)
+                {
+                    // The loop ends where it began: wait for the window to get back there.
+                    _releasedAt = Perf.Now; _mode = Mode.None;
+                    long deadline = Perf.Now + System.Diagnostics.Stopwatch.Frequency * 5;
+                    while (Perf.Now < deadline) { Native.GetWindowRect(found, out var now); if (now.Left == start.Left && now.Top == start.Top) break; Thread.Sleep(1); }
+                    LogDrag();
+                }
+                else EndDrag();
+                Thread.Sleep(1500);
+                if (resize)
+                {
+                    Native.GetWindowRect(found, out var end);
+                    bool was = Perf.Enabled; Perf.Enabled = true;
+                    Perf.Log($"grab demo: resize {start.Left},{start.Top} {start.Width}x{start.Height} -> {end.Left},{end.Top} {end.Width}x{end.Height} (should end where it began)");
+                    Perf.Enabled = was;
+                    Native.SetWindowPos(found, IntPtr.Zero, start.Left, start.Top, start.Width, start.Height, SWP_NOZORDER | SWP_NOACTIVATE);
+                    Thread.Sleep(500);
+                }
+                if (_wasMaximized)
+                {
+                    Native.GetWindowRect(found, out var end);
+                    bool was = Perf.Enabled; Perf.Enabled = true;
+                    Perf.Log($"grab demo: maximised {start.Left},{start.Top} {start.Width}x{start.Height} -> {end.Left},{end.Top} {end.Width}x{end.Height}, still maximised {Win32.IsZoomed(found)}");
+                    Perf.Enabled = was;
+                }
+            }
+            Legacy = false;
+            Perf.Enabled = false;
+        }) { IsBackground = true, Name = "grab demo" }.Start();
     }
 
     /// <summary>Un-maximise, keeping the grab point at the same fraction across the restored window.</summary>
@@ -186,8 +341,7 @@ internal sealed class GrabAndMove
         double fx = max.Width > 0 ? (_press.X - max.Left) / (double)max.Width : 0.5;
         int left = _press.X - (int)(nw * fx);
         int top = _press.Y - Math.Min(nh / 2, Math.Max(8, _press.Y - max.Top));
-        ShowWindowAsync(_target, 1 /* SW_SHOWNORMAL */);
+        // The mover un-maximises with the first move (see Move), keeping the order of the two.
         _startRect = new Native.RECT { Left = left, Top = top, Right = left + nw, Bottom = top + nh };
-        Native.SetWindowPos(_target, IntPtr.Zero, left, top, nw, nh, SWP_ASYNC | SWP_NOZORDER | SWP_NOACTIVATE);
     }
 }
