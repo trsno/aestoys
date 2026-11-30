@@ -18,6 +18,7 @@ public partial class App : Application
     private const string DemoEventName = @"Local\aestoys.demo";
     private const string DemoAllEventName = @"Local\aestoys.demo-all";
     private const string DemoMonitorsEventName = @"Local\aestoys.demo-monitors";
+    private const string DemoOcrEventName = @"Local\aestoys.demo-ocr";
     private const string DemoLauncherEventName = @"Local\aestoys.demo-launcher";
 
     private Mutex? _mutex;
@@ -38,6 +39,7 @@ public partial class App : Application
     internal static Features.Tools.Awake? Awake { get; private set; }
     internal static Features.Tools.AlwaysOnTop? OnTop { get; private set; }
     internal static Features.Tools.ColorPicker? ColorPick { get; private set; }
+    internal static Features.Tools.TextExtractor? Ocr { get; private set; }
     internal static Features.Tools.CropAndLock? Crop { get; private set; }
     internal static Features.Tools.GrabAndMove? Grab { get; private set; }
     internal static Features.Tools.FancyZones? Zones { get; private set; }
@@ -106,7 +108,8 @@ public partial class App : Application
             bool clipboard = e.Args.Contains("--clipboard", StringComparer.OrdinalIgnoreCase);
             bool demoTray = e.Args.Contains("--demo-traymenu", StringComparer.OrdinalIgnoreCase);
             bool demoMonitors = e.Args.Contains("--demo-monitors", StringComparer.OrdinalIgnoreCase);
-            string evt = demoMonitors ? DemoMonitorsEventName : demoTray ? DemoTrayMenuEventName : clipboard ? ClipboardEventName : demoZones ? DemoZonesEventName : colorEditor ? ColorEditorEventName : demoColor ? DemoColorEventName : demoLauncher ? DemoLauncherEventName : demoAll ? DemoAllEventName : demo ? DemoEventName : ShowEventName;
+            bool demoOcr = e.Args.Contains("--demo-ocr", StringComparer.OrdinalIgnoreCase);
+            string evt = demoOcr ? DemoOcrEventName : demoMonitors ? DemoMonitorsEventName : demoTray ? DemoTrayMenuEventName : clipboard ? ClipboardEventName : demoZones ? DemoZonesEventName : colorEditor ? ColorEditorEventName : demoColor ? DemoColorEventName : demoLauncher ? DemoLauncherEventName : demoAll ? DemoAllEventName : demo ? DemoEventName : ShowEventName;
             try { EventWaitHandle.OpenExisting(evt).Set(); } catch { }
             _mutex = null;
             Shutdown();
@@ -162,7 +165,7 @@ public partial class App : Application
             Mouse = new MouseHook();
             Awake = new Features.Tools.Awake(Settings);
             if (Hotkeys is not null) OnTop = new Features.Tools.AlwaysOnTop(Settings, Hotkeys);
-            if (Hotkeys is not null && Hook is not null && Mouse is not null) { ColorPick = new Features.Tools.ColorPicker(Settings, Hotkeys, Hook, Mouse); Crop = new Features.Tools.CropAndLock(Settings, Hotkeys, Hook, Mouse); Grab = new Features.Tools.GrabAndMove(Settings, Hook, Mouse); }
+            if (Hotkeys is not null && Hook is not null && Mouse is not null) { ColorPick = new Features.Tools.ColorPicker(Settings, Hotkeys, Hook, Mouse); Crop = new Features.Tools.CropAndLock(Settings, Hotkeys, Hook, Mouse); Grab = new Features.Tools.GrabAndMove(Settings, Hook, Mouse); Ocr = new Features.Tools.TextExtractor(Settings, Hotkeys, Hook); }
             if (Hotkeys is not null) Zones = new Features.Tools.FancyZones(Settings, Hotkeys);
             if (Hotkeys is not null) Clips = new Features.Clipboard.ClipboardHistory(Settings, Hotkeys);
             if (Hotkeys is not null) Glass = new Features.Tools.WindowTransparency(Settings, Hotkeys);
@@ -197,6 +200,12 @@ public partial class App : Application
         {
             while (demoMonitorsEvent.WaitOne())
                 Dispatcher.BeginInvoke(() => AltTab?.DemoMonitors());
+        }) { IsBackground = true }.Start();
+        var demoOcrEvent = new EventWaitHandle(false, EventResetMode.AutoReset, DemoOcrEventName);
+        new Thread(() =>
+        {
+            while (demoOcrEvent.WaitOne())
+                Dispatcher.BeginInvoke(() => Ocr?.Demo());
         }) { IsBackground = true }.Start();
 
         var exitEvent = new EventWaitHandle(false, EventResetMode.AutoReset, ExitEventName);
@@ -444,6 +453,7 @@ public partial class App : Application
         try { Launcher?.Dispose(); } catch { }
         try { OnTop?.Dispose(); } catch { }
         try { ColorPick?.Dispose(); } catch { }
+        try { Ocr?.Dispose(); } catch { }
         try { Crop?.Dispose(); } catch { }
         try { Zones?.Dispose(); } catch { }
         try { Clips?.Dispose(); } catch { }
@@ -453,7 +463,7 @@ public partial class App : Application
         try { Mouse?.Dispose(); } catch { }
         try { Hook?.Dispose(); } catch { }
         AltTab = null; Desktops = null; Placement = null; Launcher = null; Hook = null;
-        OnTop = null; Awake = null; Mouse = null; Hotkeys = null; ColorPick = null; Crop = null; Zones = null; Grab = null; Clips = null; Glass = null; Eyes = null;
+        OnTop = null; Awake = null; Mouse = null; Hotkeys = null; ColorPick = null; Ocr = null; Crop = null; Zones = null; Grab = null; Clips = null; Glass = null; Eyes = null;
     }
 
     protected override void OnExit(ExitEventArgs e)

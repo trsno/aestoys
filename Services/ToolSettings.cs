@@ -197,8 +197,26 @@ public sealed class ExplorerAddonsSettings
     public int CodeFontSize { get; set; } = 14;
 }
 
+public enum GeminiOcrMode { Off, ReadImage, CorrectOcr }
+
+public sealed class TextExtractorSettings
+{
+    public bool Enabled { get; set; } = true;
+    public Hotkey Hotkey { get; set; } = Hotkey.Parse("Win+Shift+T");
+    /// <summary>OCR language tag (e.g. "en-US"); empty = the first Windows display language that has OCR.</summary>
+    public string Language { get; set; } = "";
+    public bool Sounds { get; set; } = true;
+    public GeminiOcrMode Gemini { get; set; } = GeminiOcrMode.Off;
+    public string GeminiModel { get; set; } = "gemini-flash-latest";
+    /// <summary>The Gemini API key, encrypted for this Windows user (DPAPI), base64.</summary>
+    public string GeminiKey { get; set; } = "";
+    /// <summary>Extra instructions for Gemini, e.g. "translate to English".</summary>
+    public string GeminiInstructions { get; set; } = "";
+}
+
 public sealed class ToolsSettings
 {
+    public TextExtractorSettings TextExtractor { get; set; } = new();
     /// <summary>Set once the PowerToys settings have been imported (so it only happens once).</summary>
     public bool PowerToysImported { get; set; }
     public AwakeSettings Awake { get; set; } = new();

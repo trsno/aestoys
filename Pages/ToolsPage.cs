@@ -131,6 +131,28 @@ public sealed class ToolsPage : Page
                 body.Children.Add(Note("Copies that password managers mark as private aren't saved."));
             });
 
+        Tool(SymbolRegular.ScanText24, "Text Extractor (OCR)", $"{T.TextExtractor.Hotkey} freezes the screens; drag around any text and it's copied. Hold Shift when letting go for one line; Esc cancels",
+            () => T.TextExtractor.Enabled, v => T.TextExtractor.Enabled = v, body =>
+            {
+                var langs = Features.Tools.WindowsOcr.Languages();
+                var names = new[] { "Automatic (your Windows language)" }.Concat(langs.Select(l => l.Name)).ToArray();
+                body.Children.Add(Choice("Windows OCR language", names,
+                    () => { int i = langs.ToList().FindIndex(l => string.Equals(l.Tag, T.TextExtractor.Language, StringComparison.OrdinalIgnoreCase)); return i + 1; },
+                    v => T.TextExtractor.Language = v == 0 ? "" : langs[v - 1].Tag));
+                body.Children.Add(Note("English also reads Indonesian and other Latin-script languages. For other scripts add the language's OCR in Windows Settings > Time & language > Language & region, or use Gemini."));
+                body.Children.Add(Switch("Play sounds", () => T.TextExtractor.Sounds, v => T.TextExtractor.Sounds = v));
+                body.Children.Add(Choice("Gemini", new[] { "Off (Windows OCR only)", "Gemini reads the text", "Gemini corrects Windows OCR" },
+                    () => (int)T.TextExtractor.Gemini, v => T.TextExtractor.Gemini = (GeminiOcrMode)v));
+
+                var key = new System.Windows.Controls.PasswordBox { Width = 260, VerticalAlignment = VerticalAlignment.Center };
+                if (T.TextExtractor.GeminiKey.Length > 0) key.Password = Secret.Unprotect(T.TextExtractor.GeminiKey);
+                key.PasswordChanged += (_, _) => Changed(() => T.TextExtractor.GeminiKey = Secret.Protect(key.Password.Trim()));
+                body.Children.Add(Row("Gemini API key (from aistudio.google.com)", key));
+                body.Children.Add(Text("Gemini model", 260, () => T.TextExtractor.GeminiModel, v => T.TextExtractor.GeminiModel = v.Trim().Length > 0 ? v.Trim() : "gemini-flash-latest"));
+                body.Children.Add(Text("Extra instructions for Gemini (optional)", 260, () => T.TextExtractor.GeminiInstructions, v => T.TextExtractor.GeminiInstructions = v));
+                body.Children.Add(Note("With Gemini on, the selected area is sent to Google. The key is stored encrypted for your Windows account. If Gemini fails, Windows OCR is used."));
+            });
+
         Tool(SymbolRegular.Eyedropper24, "Color Picker", $"{T.ColorPicker.Hotkey} picks a colour from anywhere on screen and copies it as {T.ColorPicker.CopiedFormat}",
             () => T.ColorPicker.Enabled, v => T.ColorPicker.Enabled = v, body =>
             {
@@ -304,6 +326,13 @@ public sealed class ToolsPage : Page
         c.SelectedIndex = Math.Clamp(get(), 0, options.Count - 1);
         c.SelectionChanged += (_, _) => { if (c.SelectedIndex >= 0) Changed(() => set(c.SelectedIndex)); };
         return Row(label, c);
+    }
+
+    private UIElement Text(string label, double width, Func<string> get, Action<string> set)
+    {
+        var t = new System.Windows.Controls.TextBox { Width = width, Text = get(), VerticalAlignment = VerticalAlignment.Center };
+        t.LostFocus += (_, _) => { if (t.Text != get()) Changed(() => set(t.Text)); };
+        return Row(label, t);
     }
 
     private static UIElement Action(string label, string button, Action click)
