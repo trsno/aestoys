@@ -36,7 +36,8 @@ internal sealed class AlwaysOnTop : IDisposable
         public Native.RECT LastRect;
         public bool LastVisible;
         public bool WeAddedLayered;
-        public bool WasTopmost;   // on top by itself before pinning (Task Manager, a video pop-out): stays so after unpinning
+        public bool WasTopmost;
+        public double Scale = 1;   // of the monitor it was last drawn on   // on top by itself before pinning (Task Manager, a video pop-out): stays so after unpinning
         public bool Alpha;   // we changed its opacity
     }
 
@@ -210,6 +211,8 @@ internal sealed class AlwaysOnTop : IDisposable
 
         bool moved = r.Left != p.LastRect.Left || r.Top != p.LastRect.Top;
         bool resized = r.Width != p.LastRect.Width || r.Height != p.LastRect.Height;
+        double scale = Scale(p.Hwnd);
+        if (scale != p.Scale) { p.Scale = scale; resized = true; }   // moved to a monitor with other scaling
         if (resized || !p.LastVisible) Draw(p, r);
         else if (moved) MoveFrame(p, r);
         else PlaceBelow(p, r);
@@ -217,16 +220,29 @@ internal sealed class AlwaysOnTop : IDisposable
         p.LastVisible = true;
     }
 
-    private int Thickness(IntPtr hwnd) => S.FrameThickness;
-    private static double Scale(IntPtr hwnd) => Math.Max(1, Win32.GetDpiForWindow(hwnd)) / 96.0;
+    /// <summary>
+    /// Scaling of the monitor the window is on. Not the window's own DPI: an app Windows scales
+    /// reports 96 everywhere, but the frame (aestoys's own window) is drawn in physical pixels.
+    /// </summary>
+    private static double Scale(IntPtr hwnd)
+    {
+        try { if (GetDpiForMonitor(Native.MonitorFromWindow(hwnd, 2), 0, out uint dpi, out _) == 0 && dpi > 0) return dpi / 96.0; } catch { }
+        return Math.Max(1, Win32.GetDpiForWindow(hwnd)) / 96.0;
+    }
+    [DllImport("shcore.dll")] private static extern int GetDpiForMonitor(IntPtr mon, int type, out uint x, out uint y);
+
+    /// <summary>Frame margin around the window in physical pixels: the stroke plus 1 px of air.</summary>
+    private int Thickness(Pinned p) => (int)Math.Round(S.FrameThickness * p.Scale) + 1;
 
     private void Draw(Pinned p, Native.RECT r)
     {
-        int border = Thickness(p.Hwnd);
-        double scale = Scale(p.Hwnd);
+        double scale = p.Scale;
+        int border = Thickness(p);
         int w = r.Width + 2 * border, h = r.Height + 2 * border;
         if (w <= 0 || h <= 0) return;
-        float thickness = (float)(S.FrameThickness * scale);
+        // All of the stroke lies outside the window (the frame sits behind it), so it shows at its
+        // full, scaled width; it used to be centred on a fixed margin, half hidden, same on every monitor.
+        float thickness = border - 1;
         float radius = S.RoundCorners ? (float)(8 * scale) : 0;
 
         using var bmp = new Bitmap(w, h, System.Drawing.Imaging.PixelFormat.Format32bppPArgb);
@@ -250,7 +266,7 @@ internal sealed class AlwaysOnTop : IDisposable
 
     private void MoveFrame(Pinned p, Native.RECT r)
     {
-        int border = Thickness(p.Hwnd);
+        int border = Thickness(p);
         Native.SetWindowPos(p.Frame!.Handle, p.Hwnd, r.Left - border, r.Top - border, 0, 0, Win32.SWP_NOSIZE | Win32.SWP_NOACTIVATE);
     }
 

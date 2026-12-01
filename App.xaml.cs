@@ -132,7 +132,8 @@ public partial class App : Application
             bool demoMonitors = e.Args.Contains("--demo-monitors", StringComparer.OrdinalIgnoreCase);
             bool demoOcr = e.Args.Contains("--demo-ocr", StringComparer.OrdinalIgnoreCase);
             bool demoGrab = e.Args.Contains("--demo-grab", StringComparer.OrdinalIgnoreCase);
-            string evt = demoGrab ? @"Local\aestoys.demo-grab" : demoOcr ? DemoOcrEventName : demoMonitors ? DemoMonitorsEventName : demoTray ? DemoTrayMenuEventName : clipboard ? ClipboardEventName : demoZones ? DemoZonesEventName : colorEditor ? ColorEditorEventName : demoColor ? DemoColorEventName : demoLauncher ? DemoLauncherEventName : demoAll ? DemoAllEventName : demo ? DemoEventName : ShowEventName;
+            bool demoOnTop = e.Args.Contains("--demo-ontop", StringComparer.OrdinalIgnoreCase);
+            string evt = demoOnTop ? @"Local\aestoys.demo-ontop" : demoGrab ? @"Local\aestoys.demo-grab" : demoOcr ? DemoOcrEventName : demoMonitors ? DemoMonitorsEventName : demoTray ? DemoTrayMenuEventName : clipboard ? ClipboardEventName : demoZones ? DemoZonesEventName : colorEditor ? ColorEditorEventName : demoColor ? DemoColorEventName : demoLauncher ? DemoLauncherEventName : demoAll ? DemoAllEventName : demo ? DemoEventName : ShowEventName;
             try { EventWaitHandle.OpenExisting(evt).Set(); } catch { }
             _mutex = null;
             Shutdown();
@@ -225,6 +226,21 @@ public partial class App : Application
         int zoneDemo = -1;
         Listen(DemoZonesEventName, () => Zones?.Demo(zoneDemo++ % 3));
         Listen(ColorEditorEventName, () => ColorPick?.OpenEditor());
+        // --demo-ontop: pins (or unpins) the window titled as in the demo-ontop file, like Win+Ctrl+T on it.
+        Listen(@"Local\aestoys.demo-ontop", () =>
+        {
+            string f = System.IO.Path.Combine(AppSettings.Dir, "demo-ontop");
+            string title = System.IO.File.Exists(f) ? System.IO.File.ReadAllText(f).Trim() : "";
+            IntPtr found = IntPtr.Zero;
+            if (title.Length > 0)
+                Native.EnumWindows((h, _) =>
+                {
+                    if (Native.IsWindowVisible(h) && Native.GetWindowTitle(h).Contains(title, StringComparison.OrdinalIgnoreCase)) { found = h; return false; }
+                    return true;
+                }, IntPtr.Zero);
+            if (found != IntPtr.Zero) OnTop?.Toggle(found);
+            else Log($"demo-ontop: no window titled *{title}*");
+        });
         // --demo-grab: drag a window (title from the demo-grab file, else "WINDOW 1") the old and the new way.
         Listen(@"Local\aestoys.demo-grab", () =>
         {
