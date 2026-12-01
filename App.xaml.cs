@@ -157,6 +157,7 @@ public partial class App : Application
         base.OnStartup(e);
         DispatcherUnhandledException += (_, ex) => { Log(ex.Exception.ToString()); ex.Handled = true; };
         Settings = AppSettings.Load();
+        Services.MemProfile.Mark("settings loaded");
         if (!Settings.StartWithWindows && Services.Startup.RunKeyExists) Settings.StartWithWindows = true; // migrate 0.1 setting
         if (e.Args.Contains("--import-powertoys", StringComparer.OrdinalIgnoreCase))
         {
@@ -189,28 +190,38 @@ public partial class App : Application
         {
             Hook = new KeyboardHook();
             AltTab = new AltTabController(Settings, Dispatcher, Hook);
+            Services.MemProfile.Mark("keyboard hook + alt-tab");
         }
         catch (Exception ex) { MessageBox.Show("Could not install the keyboard hook:\n" + ex.Message, "aestoys"); }
         try
         {
             if (Hook is not null) Desktops = new DesktopController(Settings, Dispatcher, Hook);
             Placement = new WindowPlacement(Settings);
+            Services.MemProfile.Mark("desktops + placement");
         }
         catch (Exception ex) { Log("desktop features: " + ex); }
         try
         {
             if (Hook is not null) Hotkeys = new HotkeyRouter(Hook, Dispatcher);
-            Mouse = new MouseHook();
-            Awake = new Features.Tools.Awake(Settings);
-            if (Hotkeys is not null) OnTop = new Features.Tools.AlwaysOnTop(Settings, Hotkeys);
-            if (Hotkeys is not null && Hook is not null && Mouse is not null) { ColorPick = new Features.Tools.ColorPicker(Settings, Hotkeys, Hook, Mouse); Crop = new Features.Tools.CropAndLock(Settings, Hotkeys, Hook, Mouse); Grab = new Features.Tools.GrabAndMove(Settings, Hook, Mouse); Ocr = new Features.Tools.TextExtractor(Settings, Hotkeys, Hook); }
-            if (Hotkeys is not null) Zones = new Features.Tools.FancyZones(Settings, Hotkeys);
-            if (Hotkeys is not null) Clips = new Features.Clipboard.ClipboardHistory(Settings, Hotkeys);
-            if (Hotkeys is not null) Glass = new Features.Tools.WindowTransparency(Settings, Hotkeys);
-            Eyes = new Features.Tools.EyeRest(Settings);
+            Mouse = new MouseHook(); Services.MemProfile.Mark("hotkeys + mouse hook");
+            Awake = new Features.Tools.Awake(Settings); Services.MemProfile.Mark("awake");
+            if (Hotkeys is not null) OnTop = new Features.Tools.AlwaysOnTop(Settings, Hotkeys); Services.MemProfile.Mark("always on top");
+            if (Hotkeys is not null && Hook is not null && Mouse is not null) { ColorPick = new Features.Tools.ColorPicker(Settings, Hotkeys, Hook, Mouse); Crop = new Features.Tools.CropAndLock(Settings, Hotkeys, Hook, Mouse); Grab = new Features.Tools.GrabAndMove(Settings, Hook, Mouse); Ocr = new Features.Tools.TextExtractor(Settings, Hotkeys, Hook); } Services.MemProfile.Mark("picker, crop, grab, ocr");
+            if (Hotkeys is not null) Zones = new Features.Tools.FancyZones(Settings, Hotkeys); Services.MemProfile.Mark("fancyzones");
+            if (Hotkeys is not null) Clips = new Features.Clipboard.ClipboardHistory(Settings, Hotkeys); Services.MemProfile.Mark("clipboard history");
+            if (Hotkeys is not null) Glass = new Features.Tools.WindowTransparency(Settings, Hotkeys); Services.MemProfile.Mark("window transparency");
+            Eyes = new Features.Tools.EyeRest(Settings); Services.MemProfile.Mark("eye rest");
         }
         catch (Exception ex) { Log("tools: " + ex); }
         ApplyFeatureSettings();
+        Services.MemProfile.Mark("feature settings applied");
+        if (Services.MemProfile.On)
+        {
+            Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.ApplicationIdle, () => Services.MemProfile.Mark("first idle"));
+            var later = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(20) };
+            later.Tick += (_, _) => { later.Stop(); Services.MemProfile.Mark("idle 20 s"); GC.Collect(); GC.WaitForPendingFinalizers(); GC.Collect(); Services.MemProfile.Mark("idle 20 s, after full GC"); };
+            later.Start();
+        }
         DesktopController.ExplorerRestarted += OnExplorerRestarted;
 
         Listen(ShowEventName, ShowSettings);
@@ -301,6 +312,7 @@ public partial class App : Application
             ContextMenuStrip = menu,
             Visible = true,
         };
+        Services.MemProfile.Mark("tray icon + menu");
         _tray.MouseClick += (_, a) => { if (a.Button == Forms.MouseButtons.Left) ShowSettings(); };
     }
 
@@ -442,6 +454,7 @@ public partial class App : Application
         {
             if (Settings.Tools.CompactExplorer.Enabled) CompactExplorer ??= new Features.Tools.CompactExplorer();
             CompactExplorer?.Apply(Settings.Tools.CompactExplorer.Enabled);
+            CompactExplorer?.ApplyHomeInNavigationPane(Settings.Tools.CompactExplorer.Enabled && Settings.Tools.CompactExplorer.HideHomeInNavigationPane);
         }
         catch (Exception ex) { Log("compact explorer: " + ex.Message); }
         Features.Tools.LocksmithMenu.Apply(Settings.Tools.Locksmith.Enabled, Settings.Tools.Locksmith.ExtendedMenuOnly);
@@ -454,7 +467,6 @@ public partial class App : Application
     /// them in place wasn't reliable (the AHK version learned this). Once Explorer has settled, start
     /// a fresh copy and end this one without the normal COM cleanup, which Windows can kill with a
     /// fail-fast in combase.dll. Repeated broadcasts push the timer back.
-            CompactExplorer?.ApplyHomeInNavigationPane(Settings.Tools.CompactExplorer.Enabled && Settings.Tools.CompactExplorer.HideHomeInNavigationPane);
     /// </summary>
     private void OnExplorerRestarted()
     {

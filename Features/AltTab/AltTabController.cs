@@ -53,6 +53,7 @@ internal sealed class AltTabController : IDisposable
         {
             if (_settings.Coverflow.Enabled) new System.Windows.Interop.WindowInteropHelper((System.Windows.Window)(_coverflow ??= Wire(new CoverflowWindow()))).EnsureHandle();
             else new System.Windows.Interop.WindowInteropHelper((System.Windows.Window)(_grid ??= Wire(new SwitcherWindow()))).EnsureHandle();
+            Services.MemProfile.Mark("switcher window pre-built");
         });
     }
 
