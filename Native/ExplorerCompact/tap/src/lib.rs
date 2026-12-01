@@ -208,6 +208,10 @@ unsafe fn attach_endpoints() -> u32 {
         let name = HSTRING::from(ep.as_str());
         let init = HSTRING::from(format!("{base};ep={ep}"));
         if ixde(PCWSTR(name.as_ptr()), pid, PCWSTR(empty.as_ptr()), PCWSTR(dll.as_ptr()), CLSID_TAP, PCWSTR(init.as_ptr())).is_ok() {
+            // Taken from now on: the connection is set up later, on the window's
+            // thread, and connecting again before that (the next poll) would
+            // invalidate everything it holds.
+            map(&mut CONNECTED.lock().unwrap()).entry(ep.clone()).or_insert((0, std::time::Instant::now()));
             ok += 1;
         }
     }
