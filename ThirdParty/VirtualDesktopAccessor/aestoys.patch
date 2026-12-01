@@ -1,0 +1,72 @@
+diff --git a/Cargo.toml b/Cargo.toml
+index 2e19099..1f6f060 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -42,3 +42,8 @@ all-features = true
+ 
+ [workspace]
+ members = ["testbin", "dll"] # , "examples/with-iced"]
++
++[profile.release]
++strip = true
++lto = true
++codegen-units = 1
+diff --git a/dll/src/lib.rs b/dll/src/lib.rs
+index 9ccf884..e63c627 100644
+--- a/dll/src/lib.rs
++++ b/dll/src/lib.rs
+@@ -110,11 +110,11 @@ static SENDER_THREAD: Lazy<Arc<Mutex<Option<(DesktopEventThread, std::thread::Jo
+ #[no_mangle]
+ pub extern "C" fn RegisterPostMessageHook(listener_hwnd: HWND, message_offset: u32) -> i32 {
+     {
+-        let mut a = LISTENER_HWNDS.lock().unwrap();
++        let mut a = LISTENER_HWNDS.lock().unwrap_or_else(|e| e.into_inner());
+         a.insert(listener_hwnd.0 as isize);
+     }
+     {
+-        let mut a = SENDER_THREAD.lock().unwrap();
++        let mut a = SENDER_THREAD.lock().unwrap_or_else(|e| e.into_inner());
+         let (tx, rx) = crossbeam_channel::unbounded::<DesktopEvent>();
+         if a.is_none() {
+             log::log_output("RegisterPostMessageHook: create new threads");
+@@ -124,7 +124,7 @@ pub extern "C" fn RegisterPostMessageHook(listener_hwnd: HWND, message_offset: u
+                         DesktopEvent::DesktopChanged { new, old } => {
+                             let new_index = new.get_index().unwrap_or(0);
+                             let old_index = old.get_index().unwrap_or(0);
+-                            let a = LISTENER_HWNDS.lock().unwrap();
++                            let a = LISTENER_HWNDS.lock().unwrap_or_else(|e| e.into_inner());
+                             for hwnd in a.iter() {
+                                 unsafe {
+                                     let _ = PostMessageW(
+@@ -159,15 +159,22 @@ pub extern "C" fn RegisterPostMessageHook(listener_hwnd: HWND, message_offset: u
+ 
+ #[no_mangle]
+ pub extern "C" fn UnregisterPostMessageHook(listener_hwnd: HWND) {
+-    let mut a = LISTENER_HWNDS.lock().unwrap();
+-    a.remove(&(listener_hwnd.0 as isize));
+-    if a.len() == 0 {
+-        let mut a = SENDER_THREAD.lock().unwrap();
+-        if let Some((mut sender_thread, listener_thread)) = a.take() {
+-            // By joining sender thread first it ensures the listener thread finishes when joined
+-            sender_thread.stop().unwrap();
+-            listener_thread.join().unwrap();
+-        }
++    // The listener thread takes LISTENER_HWNDS for every event, so the lock must be released
++    // before joining it, or an event arriving now deadlocks the caller.
++    let empty = {
++        let mut a = LISTENER_HWNDS.lock().unwrap_or_else(|e| e.into_inner());
++        a.remove(&(listener_hwnd.0 as isize));
++        a.is_empty()
++    };
++    if !empty {
++        return;
++    }
++    let threads = SENDER_THREAD.lock().unwrap_or_else(|e| e.into_inner()).take();
++    if let Some((mut sender_thread, listener_thread)) = threads {
++        // Stopping the sender first ends the channel, so the listener thread finishes. A panic
++        // here would abort the host process (extern "C"), so errors are ignored instead.
++        let _ = sender_thread.stop();
++        let _ = listener_thread.join();
+     }
+ }
+ #[no_mangle]

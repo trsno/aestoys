@@ -4,9 +4,29 @@
 Source:  https://github.com/Ciantic/VirtualDesktopAccessor
 License: MIT, Copyright (c) Jari Pennanen
 
-Prebuilt binary copied from C:\Warez\VirtualDesktopAccessor (the copy the old
-VirtualDesktopLoop.ahk script used). SHA-256:
-8740C572A1C000E3B87FFEB1E4C397EAE9AF3BD4A2ABDC3BCFFACAB4493F8FF5
+Built from source: branch "rust" at ceb648849dcc5760a7f4ed223308ffe3de0b51c6 (2026-10-11),
+with aestoys.patch (next to this file) applied. SHA-256:
+9C57C1C30356A7E25354FFBA815ABB631BB5E690B3A56A6EC89BCBDE5C2E8AAB
+
+Why not the released DLL: the last release (2024-12-16) misses upstream fixes made since,
+among them #110 (cached COM objects released during process shutdown, after the system DLLs
+they belong to are gone). With that DLL loaded, aestoys could never finish exiting once it had
+shown a window: the process stayed behind, unkillable, until a reboot. This build exits cleanly.
+
+aestoys.patch:
+- UnregisterPostMessageHook no longer holds the listener list while joining the listener thread
+  (an event arriving meanwhile deadlocked the caller), and ignores errors instead of panicking.
+- Poisoned locks no longer panic: a panic in an exported function aborts the host process.
+- Release profile: stripped, LTO, one codegen unit (1.75 MB -> 400 KB).
+Open pull requests reviewed and left out: #113 (changes how GoToDesktopNumber moves focus;
+aestoys handles focus itself), #120 (test scripts only), #93/#84/#88/#54 and the master-branch
+ones (old builds or the old C++ code).
+
+Build (no Visual Studio needed): rustup toolchain stable-x86_64-pc-windows-gnu, then in the
+repository root with the patch applied: cargo build -p dll --release --locked
+Output: target\release\VirtualDesktopAccessor.dll. Tested on Windows 11 build 26320: desktop
+count and current desktop, pin/unpin, move a window to another desktop and back, register and
+unregister the post-message hook, and clean process exit.
 
 It uses undocumented Windows internals and can break on a new Windows build.
 aestoys checks it against the registry before every jump and falls back to
