@@ -48,7 +48,27 @@ internal sealed class ClipboardHistory : IDisposable
     private static readonly string[] Registered = { "Rich Text Format", "HTML Format", "PNG" };
 
     private readonly AppSettings _settings;
-    private readonly HwndSource _window;
+    private readonly MessageWindow _window;
+
+    /// <summary>
+    /// Plain Win32 message-only window for WM_CLIPBOARDUPDATE. Not a WPF HwndSource: that gets a WPF
+    /// render target, and drawing it starts WPF's GPU renderer (~90 MB with the graphics driver).
+    /// </summary>
+    private sealed class MessageWindow : System.Windows.Forms.NativeWindow, IDisposable
+    {
+        private readonly Func<int, bool> _handler;
+        public MessageWindow(Func<int, bool> handler)
+        {
+            _handler = handler;
+            CreateHandle(new System.Windows.Forms.CreateParams { Caption = "aestoys clipboard", Parent = new IntPtr(-3) /* HWND_MESSAGE */ });
+        }
+        protected override void WndProc(ref System.Windows.Forms.Message m)
+        {
+            if (_handler(m.Msg)) { m.Result = IntPtr.Zero; return; }
+            base.WndProc(ref m);
+        }
+        public void Dispose() => DestroyHandle();
+    }
     private readonly uint _excludeMonitor = RegisterClipboardFormat("ExcludeClipboardContentFromMonitorProcessing");
     private readonly uint _viewerIgnore = RegisterClipboardFormat("Clipboard Viewer Ignore");
     private readonly uint _canInclude = RegisterClipboardFormat("CanIncludeInClipboardHistory");
@@ -64,9 +84,7 @@ internal sealed class ClipboardHistory : IDisposable
         _settings = settings;
         Store = new ClipboardStore(ClipboardStore.DefaultPath);
         Store.PackOldBitmapsInBackground();
-        var p = new HwndSourceParameters("aestoys clipboard") { ParentWindow = new IntPtr(-3) /* HWND_MESSAGE */, WindowStyle = 0 };
-        _window = new HwndSource(p);
-        _window.AddHook(WndProc);
+        _window = new MessageWindow(OnMessage);
         hotkeys.Register(() => S.Hotkey, () => S.Enabled, Show);
         ApplySettings();
     }
@@ -79,14 +97,11 @@ internal sealed class ClipboardHistory : IDisposable
         else if (!S.Enabled && _listening) { RemoveClipboardFormatListener(_window.Handle); _listening = false; }
     }
 
-    private IntPtr WndProc(IntPtr hwnd, int msg, IntPtr w, IntPtr l, ref bool handled)
+    private bool OnMessage(int msg)
     {
-        if (msg == WM_CLIPBOARDUPDATE)
-        {
-            try { Capture(); } catch (Exception e) { App.Log("clipboard: " + e.Message); }
-            handled = true;
-        }
-        return IntPtr.Zero;
+        if (msg != WM_CLIPBOARDUPDATE) return false;
+        try { Capture(); } catch (Exception e) { App.Log("clipboard: " + e.Message); }
+        return true;
     }
 
     // ------------------------------------------------------------------ recording
