@@ -333,7 +333,16 @@ internal sealed class CoverflowWindow : Window, ISwitcherView
             Perf.Log($"  {_stutters} stutters at full quality: light effects for the next {StutterHoldMs / 1000} s");
         }
         _stutters = 0;
-        _stats?.Stop(_pacer.Active ? $", paced to {_paceHz / _paceDiv} Hz: {_paceOn} on time, {_paceMissed} refreshes missed, {_paceLate} late" : ", not paced");
+        string gaps = "";
+        if (_missGaps.Count > 0)
+        {
+            _missGaps.Sort();
+            double period = 1000.0 * _paceDiv / Math.Max(1, _paceHz);
+            gaps = $"; before a miss WPF's previous call was {_missGaps[_missGaps.Count / 2]:0.0} ms earlier (median, max {_missGaps[^1]:0.0}), " +
+                   $"{_missGaps.Count(g => g > period * 1.5)} of {_missGaps.Count} longer than 1.5 refreshes";
+            _missGaps.Clear();
+        }
+        _stats?.Stop(_pacer.Active ? $", paced to {_paceHz / _paceDiv} Hz: {_paceOn} on time, {_paceMissed} refreshes missed, {_paceLate} late{gaps}" : ", not paced");
         _pacer.Stop();
         _session++;
         StopAnimation();
@@ -665,6 +674,7 @@ internal sealed class CoverflowWindow : Window, ISwitcherView
         _lastFrame = 0;
         _stats?.Pause();
         _pacedCount = 0;   // refreshes while nothing moves aren't missed ones
+        _lastPaceCall = 0;
         CompositionTarget.Rendering -= OnFrame;
     }
 
@@ -722,12 +732,20 @@ internal sealed class CoverflowWindow : Window, ISwitcherView
         if (_pacer.Active)
         {
             var (vblanks, at) = _pacer.Latest;
+            long sinceCall = _lastPaceCall == 0 ? 0 : now - _lastPaceCall;
+            _lastPaceCall = now;
             int count = vblanks / _paceDiv;
             if (count == _pacedCount) return;
             if (_pacedCount != 0)
             {
                 int d = count - _pacedCount;
-                if (d == 1) _paceOn++; else _paceMissed += d - 1;
+                if (d == 1) _paceOn++;
+                else
+                {
+                    _paceMissed += d - 1;
+                    // Diagnosis: was WPF late to call (gap > a refresh), or did it call in time?
+                    if (_stats is not null) _missGaps.Add(sinceCall * 1000.0 / System.Diagnostics.Stopwatch.Frequency);
+                }
                 if (now - at > _pacer.Period / 2) _paceLate++;
             }
             _pacedCount = count;
@@ -756,6 +774,8 @@ internal sealed class CoverflowWindow : Window, ISwitcherView
     private int _uncloakIn;
     private FrameStats? _stats;
     private readonly VBlankPacer _pacer = new();
+    private long _lastPaceCall;
+    private readonly List<double> _missGaps = new();
     private int _paceHz, _paceDiv = 1, _pacedCount, _paceOn, _paceMissed, _paceLate;
     private bool _settled;
     private TimeSpan _lastRenderingTime;
