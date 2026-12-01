@@ -34,7 +34,7 @@ use windows::Win32::Storage::FileSystem::{
 use windows::Win32::Foundation::POINT;
 use windows::Win32::Graphics::Gdi::ScreenToClient;
 use windows::Win32::System::Com::{IClassFactory, IClassFactory_Impl};
-use windows::Win32::UI::HiDpi::GetDpiForWindow;
+use windows::Win32::UI::HiDpi::{GetDpiForWindow, GetSystemMetricsForDpi};
 use windows::Win32::UI::Shell::{DefSubclassProc, GetWindowSubclass, RemoveWindowSubclass, SetWindowSubclass};
 use windows::Win32::UI::Accessibility::{SetWinEventHook, HWINEVENTHOOK};
 use windows::Win32::System::LibraryLoader::{
@@ -803,6 +803,20 @@ unsafe extern "system" fn scaffold_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lp
         let y = ((lparam.0 >> 16) & 0xFFFF) as i16 as i32;
         if answer.0 == HTCAPTION as isize && guard("scaffold hit test", false, || control_at(hwnd, x, y)) {
             return LRESULT(HTTRANSPARENT as isize);
+        }
+        // Explorer's drag window expects its stock 35 px height; in the part we
+        // stretched it over, it answers "top edge" (resize). Below the real
+        // top resize border that is the title bar: drag.
+        let top_edge = [HTTOP, HTTOPLEFT, HTTOPRIGHT].iter().any(|&h| answer.0 == h as isize);
+        if top_edge {
+            let root = GetAncestor(hwnd, GA_ROOT);
+            let mut frame = RECT::default();
+            let _ = GetWindowRect(root, &mut frame);
+            let dpi = GetDpiForWindow(root).max(96);
+            let border = GetSystemMetricsForDpi(SM_CYSIZEFRAME, dpi) + GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dpi);
+            if y - frame.top > border {
+                return LRESULT(HTCAPTION as isize);
+            }
         }
         return answer;
     }
