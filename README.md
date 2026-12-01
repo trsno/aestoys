@@ -42,6 +42,10 @@ Ported from the old `VirtualDesktopLoop.ahk` script. Each part can be turned off
 
 Jumping straight to a desktop, moving windows and pinning use [VirtualDesktopAccessor.dll](https://github.com/Ciantic/VirtualDesktopAccessor) (MIT), which ships next to `aestoys.exe` (see `ThirdParty/`). It relies on undocumented Windows internals, so aestoys checks it against the registry before every jump. Without the DLL, wrapping falls back to stepping through the desktops behind a still snapshot of the screen.
 
+### Context menu
+File Explorer's right-click menu through [Nilesoft Shell](https://github.com/moudey/Shell) (MIT), built from source in `Native/NilesoftShell` with a few fixes (see `PATCHES.md` there). In **Utilities > Context menu**, each built-in item can be shown always, only with Shift held, or never; renames, submenus and the theme stay in `%AppData%estoys
+ilesoft\shell.nss`. It is registered for the current user only, so no administrator rights are needed.
+
 ### General
 - **Run on startup**: uses the HKCU Run key, or a scheduled task with highest privileges when administrator mode is on.
 - **Run as administrator**: lets the switcher work while an elevated app has focus, and lets it preview elevated windows.
@@ -57,3 +61,7 @@ dotnet publish -c Release -r win-x64 --self-contained false -p:PublishSingleFile
 Running it requires the .NET 10 Desktop Runtime. Keep `VirtualDesktopAccessor.dll` next to `aestoys.exe`.
 
 Test switches (they reach the copy that is already running): `--demo` and `--demo-all` show the switcher and write timings to `%AppData%\aestoys\perf.log`; `--demo-launcher` shows the launcher bar for a few seconds; `--page desktops` opens settings on that page.
+
+## Credits
+
+Several features are ports of, or modelled on, other people's work: Microsoft PowerToys, Ditto, Glass2k, EyeRest, the GNOME CoverflowAltTab extension and Nilesoft Shell. aestoys also ships VirtualDesktopAccessor, WPF-UI, Markdig, ColorCode, Svg.Skia, SkiaSharp, Microsoft.Data.Sqlite and WebView2. The **About** page in the settings lists who made each one, its licence and what aestoys uses it for.

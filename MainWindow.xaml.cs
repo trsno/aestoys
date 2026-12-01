@@ -21,6 +21,7 @@ public partial class MainWindow : FluentWindow
             "desktops" => typeof(DesktopsPage),
             "tools" => typeof(ToolsPage),
             "general" => typeof(GeneralPage),
+            "about" => typeof(AboutPage),
             _ => typeof(AltTabPage),
         });
     }
