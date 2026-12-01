@@ -311,18 +311,36 @@ const SCAFFOLD_SUBCLASS: usize = 0xEC01;
 /// Subclasses the drag windows of all of this thread's Explorer windows
 /// (already subclassed ones are skipped).
 unsafe fn subclass_thread_scaffolds() {
-    unsafe extern "system" fn each(hwnd: HWND, _: LPARAM) -> BOOL {
+    unsafe extern "system" fn each(hwnd: HWND, found: LPARAM) -> BOOL {
         let mut class = [0u16; 32];
         let n = GetClassNameW(hwnd, &mut class) as usize;
         if String::from_utf16_lossy(&class[..n]) == "CabinetWClass" {
-            let _ = EnumChildWindows(hwnd, Some(subclass_scaffold), LPARAM(0));
+            let _ = EnumChildWindows(hwnd, Some(subclass_scaffold), found);
         }
         BOOL(1)
     }
-    let _ = EnumThreadWindows(GetCurrentThreadId(), Some(each), LPARAM(0));
+    let mut found = false;
+    let _ = EnumThreadWindows(GetCurrentThreadId(), Some(each), LPARAM(&mut found as *mut bool as isize));
+    if found && ACTIVE.load(Ordering::Acquire) {
+        // A window opened since the last check: have Explorer re-measure its
+        // header now that the layout is applied.
+        relayout();
+    }
 }
 
-unsafe extern "system" fn subclass_scaffold(hwnd: HWND, _: LPARAM) -> BOOL {
+/// Whether this UI thread's header has the layout applied (by this TAP).
+pub(crate) fn thread_has_layout() -> bool {
+    if !ACTIVE.load(Ordering::Acquire) {
+        return false;
+    }
+    let tid = unsafe { GetCurrentThreadId() };
+    let (Ok(mut applied), Ok(mut elements)) = (APPLIED.try_lock(), ELEMENTS.try_lock()) else { return false };
+    let elements = map(&mut elements);
+    map(&mut applied).keys().any(|h| elements.get(h).is_some_and(|e| e.thread == tid))
+}
+
+/// `lparam` points to a bool set when a drag window is newly subclassed.
+unsafe extern "system" fn subclass_scaffold(hwnd: HWND, lparam: LPARAM) -> BOOL {
     let mut class = [0u16; 64];
     let n = GetClassNameW(hwnd, &mut class) as usize;
     if String::from_utf16_lossy(&class[..n]) == "TITLE_BAR_SCAFFOLDING_WINDOW_CLASS" {
@@ -330,6 +348,9 @@ unsafe extern "system" fn subclass_scaffold(hwnd: HWND, _: LPARAM) -> BOOL {
         if !GetWindowSubclass(hwnd, Some(scaffold_proc), SCAFFOLD_SUBCLASS, Some(&mut existing)).as_bool() {
             let ok = SetWindowSubclass(hwnd, Some(scaffold_proc), SCAFFOLD_SUBCLASS, 0).as_bool();
             log(&format!("title bar drag window subclassed: {ok}"));
+            if ok && lparam.0 != 0 {
+                *(lparam.0 as *mut bool) = true;
+            }
         }
     }
     BOOL(1)

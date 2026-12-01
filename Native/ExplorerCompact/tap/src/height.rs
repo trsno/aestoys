@@ -40,7 +40,9 @@ unsafe extern "system" fn hook(this: *mut c_void, size: *mut SIZE) -> HRESULT {
         }
         let cy = (*size).cy;
         let height = HEIGHT.load(Ordering::Relaxed);
-        if height > 0 {
+        // Only in windows whose header this TAP has rearranged: a stock header
+        // squeezed to one row is unusable.
+        if height > 0 && crate::thread_has_layout() {
             (*size).cy = (cy as i64 * height as i64 / STOCK_HEIGHT as i64) as i32;
         }
         if LAST_LOGGED.swap(cy, Ordering::Relaxed) != cy {

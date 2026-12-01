@@ -52,18 +52,17 @@ fn find_module(pid: u32, name: &str) -> Option<PathBuf> {
     }
 }
 
-/// Path of a TAP DLL already loaded in `pid` (staged as `tap-<hash>.dll`).
-fn loaded_tap(pid: u32) -> Option<PathBuf> {
+/// Paths of TAP DLLs already loaded in `pid` (staged as `tap-<hash>.dll`).
+fn loaded_taps(pid: u32) -> Vec<PathBuf> {
     unsafe {
-        let snap: HANDLE = CreateToolhelp32Snapshot(TH32CS_SNAPMODULE, pid).ok()?;
+        let Ok(snap) = CreateToolhelp32Snapshot(TH32CS_SNAPMODULE, pid) else { return Vec::new() };
         let mut me = MODULEENTRY32W { dwSize: std::mem::size_of::<MODULEENTRY32W>() as u32, ..Default::default() };
-        let mut found = None;
+        let mut found = Vec::new();
         if Module32FirstW(snap, &mut me).is_ok() {
             loop {
                 let name = wide_to_string(&me.szModule).to_ascii_lowercase();
                 if name.starts_with("tap-") && name.ends_with(".dll") {
-                    found = Some(PathBuf::from(wide_to_string(&me.szExePath)));
-                    break;
+                    found.push(PathBuf::from(wide_to_string(&me.szExePath)));
                 }
                 if Module32NextW(snap, &mut me).is_err() {
                     break;
@@ -187,7 +186,13 @@ fn main() {
         // A process that already has a TAP keeps it: a second copy (from a newer
         // build) would fight the first over the hook and the header. A new build
         // takes over when Explorer restarts.
-        let loaded = loaded_tap(pid);
+        let loaded = match loaded_taps(pid) {
+            taps if taps.len() > 1 => {
+                println!("pid {pid}: several add-on builds are loaded; restart Explorer to clean up");
+                continue;
+            }
+            mut taps => taps.pop(),
+        };
         let dll = loaded.as_deref().unwrap_or(&dll);
         match inject(pid, &data, dll, dump, max) {
             Ok(n) => {
