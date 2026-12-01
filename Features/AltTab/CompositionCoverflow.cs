@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Drawing2D;
@@ -615,11 +615,17 @@ internal sealed class CompositionCoverflow : ISwitcherView
     private void UpdateCaption()
     {
         string text = _selected >= 0 && _selected < _nodes.Count ? _nodes[_selected].Item.Title : "No windows on this monitor";
-        var icon = _selected >= 0 && _selected < _nodes.Count ? _nodes[_selected].Item.Icon as BitmapSource : null;
-        bool classic = S.IconStyle == IconStyle.Classic && icon is not null;
-
         // Drawn at the monitor's pixel density, shown at its DIP size: sharp at any scaling.
         double sc = _scale;
+        BitmapSource? icon = null;
+        if (_selected >= 0 && _selected < _nodes.Count && S.IconStyle != IconStyle.None)
+        {
+            var item = _nodes[_selected].Item;
+            int want = (int)Math.Round((S.IconStyle == IconStyle.Overlay ? S.OverlayIconSize : 40) * sc);
+            icon = WindowEnumerator.LargeIcon(item.Hwnd, item.Icon, want);
+            if (Perf.Enabled) Perf.Log($"composition coverflow: icon {icon?.PixelWidth ?? 0} px for {want} px ({(item.Icon as BitmapSource)?.PixelWidth ?? 0} px from the window)");
+        }
+        bool classic = S.IconStyle == IconStyle.Classic && icon is not null;
         using var font = new Font("Segoe UI Variable Display Semibold", (float)(20 * sc), FontStyle.Regular, GraphicsUnit.Pixel);
         using var fallback = font.Name == "Segoe UI Variable Display Semibold" ? null : new Font("Segoe UI Semibold", (float)(20 * sc), FontStyle.Regular, GraphicsUnit.Pixel);
         var f = fallback ?? font;

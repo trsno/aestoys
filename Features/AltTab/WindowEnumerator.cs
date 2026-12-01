@@ -83,6 +83,42 @@ internal static class WindowEnumerator
 
     private static readonly Dictionary<string, ImageSource?> ExeIconCache = new(StringComparer.OrdinalIgnoreCase);
 
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern uint PrivateExtractIcons(string file, int index, int cx, int cy, IntPtr[] icons, uint[]? ids, uint count, uint flags);
+    [DllImport("user32.dll")] private static extern bool DestroyIcon(IntPtr icon);
+
+    private static readonly Dictionary<string, BitmapSource?> LargeIconCache = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// An icon at least <paramref name="px"/> pixels wide for the big Coverflow icons: the window's own
+    /// icon when it is that big, else the app's icon read from its exe at 256 px (user32 only, no shell
+    /// COM). Windows' WM_GETICON icons are 32 px, which looked blurry scaled to 60-200 px.
+    /// </summary>
+    public static BitmapSource? LargeIcon(IntPtr hwnd, ImageSource? windowIcon, int px)
+    {
+        var own = windowIcon as BitmapSource;
+        if (own is not null && own.PixelWidth >= px) return own;
+        string? path = Native.GetProcessPath(hwnd);
+        // Store apps run in ApplicationFrameHost, whose exe icon isn't the app's.
+        if (path is null || path.EndsWith("ApplicationFrameHost.exe", StringComparison.OrdinalIgnoreCase)) return own;
+        if (!LargeIconCache.TryGetValue(path, out var big))
+        {
+            var icons = new IntPtr[1];
+            try
+            {
+                if (PrivateExtractIcons(path, 0, 256, 256, icons, null, 1, 0) == 1 && icons[0] != IntPtr.Zero)
+                {
+                    big = Imaging.CreateBitmapSourceFromHIcon(icons[0], Int32Rect.Empty, BitmapSizeOptions.FromEmptyOptions());
+                    big.Freeze();
+                }
+            }
+            catch (Exception e) { Debug.WriteLine(e); }
+            finally { if (icons[0] != IntPtr.Zero) DestroyIcon(icons[0]); }
+            LargeIconCache[path] = big;
+        }
+        return big is not null && (own is null || big.PixelWidth > own.PixelWidth) ? big : own;
+    }
+
     private static ImageSource? GetIcon(IntPtr hwnd)
     {
         IntPtr hIcon = IntPtr.Zero;
