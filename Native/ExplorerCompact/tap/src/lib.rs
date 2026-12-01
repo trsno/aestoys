@@ -621,12 +621,20 @@ fn start_watching(site: &IUnknown) -> Result<()> {
         }
     }
 
+    let had_hook = height::is_installed();
+    height::install(&init);
     static FIRST: Once = Once::new();
+    let mut first = false;
     FIRST.call_once(|| {
-        height::install(&init);
+        first = true;
         refresh_state();
         start_state_thread();
     });
+    if !first && !had_hook && height::is_installed() {
+        // The hook arrived with a later injection: switch on where it was blocked.
+        refresh_state();
+        broadcast(false);
+    }
 
     let watcher: IVisualTreeServiceCallback2 = Watcher { vts: vts.clone(), diag: diag.clone(), dump: init.split(';').any(|p| p == "dump") }.into();
     let cb: IVisualTreeServiceCallback = watcher.cast()?;

@@ -101,10 +101,24 @@ internal sealed class CompactExplorer : IDisposable
         if (_queue.Count == 0) _timer.Stop();
         if (due.Length == 0 || !File.Exists(Injector)) return;
         string args = $"--data \"{DataDir}\" " + string.Join(" ", due.Select(p => $"--pid {p}"));
-        Task.Run(() => RunInjector(args));
+        Task.Run(() =>
+        {
+            if (RunInjector(args)) { _failures = 0; return; }
+            // Usually the symbol server being busy (it answers 503 now and then): try again later.
+            if (++_failures > 6) return;
+            var delay = TimeSpan.FromSeconds(20 * _failures);
+            System.Windows.Application.Current?.Dispatcher.BeginInvoke(() =>
+            {
+                if (!_running) return;
+                foreach (var pid in due) Enqueue(pid, delay);
+            });
+        });
     }
 
-    private static void RunInjector(string args)
+    private int _failures;
+
+    /// <summary>Runs the injector; true when it attached to at least one process.</summary>
+    private static bool RunInjector(string args)
     {
         try
         {
@@ -115,13 +129,14 @@ internal sealed class CompactExplorer : IDisposable
                 RedirectStandardOutput = true,
                 RedirectStandardError = true,
             });
-            if (p is null) return;
+            if (p is null) return false;
             string output = p.StandardOutput.ReadToEnd() + p.StandardError.ReadToEnd();
             if (!p.WaitForExit(180_000)) { p.Kill(); output += "timed out\n"; }
             Directory.CreateDirectory(Path.Combine(DataDir, "logs"));
             File.AppendAllText(Path.Combine(DataDir, "logs", "injector.log"), $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss}] {args}\n{output}");
+            return p.HasExited && p.ExitCode == 0;
         }
-        catch (Exception e) { App.Log("compact explorer: injector failed: " + e.Message); }
+        catch (Exception e) { App.Log("compact explorer: injector failed: " + e.Message); return false; }
     }
 
     public void Dispose()

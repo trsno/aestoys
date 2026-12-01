@@ -135,7 +135,7 @@ impl Pe {
 /// Downloads with curl.exe (part of Windows), retrying: the symbol server
 /// answers 503 now and then.
 fn download(url: &str, dest: &Path) -> Result<(), String> {
-    let tmp = dest.with_extension("part");
+    let tmp = dest.with_extension(format!("{}.part", std::process::id()));
     let mut last = String::new();
     for attempt in 0..4 {
         if attempt > 0 {

@@ -11,7 +11,6 @@
 
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicI32, AtomicUsize, Ordering};
-use std::sync::Once;
 
 use windows::core::{w, HRESULT};
 use windows::Win32::Foundation::SIZE;
@@ -30,7 +29,7 @@ static ORIGINAL: AtomicUsize = AtomicUsize::new(0);
 /// Target header height in DIPs; 0 leaves the size alone (log only).
 static HEIGHT: AtomicI32 = AtomicI32::new(0);
 static LAST_LOGGED: AtomicI32 = AtomicI32::new(i32::MIN);
-static INSTALL: Once = Once::new();
+static INSTALL: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 unsafe extern "system" fn hook(this: *mut c_void, size: *mut SIZE) -> HRESULT {
     let original: GetDesiredSize = std::mem::transmute(ORIGINAL.load(Ordering::Acquire));
@@ -61,10 +60,16 @@ pub fn is_installed() -> bool {
 
 /// Parses the injector's parameters and installs the hook once per process.
 pub fn install(init_data: &str) {
-    INSTALL.call_once(|| match unsafe { try_install(init_data) } {
+    // Retried by each later injection until it works (an early one may come
+    // before the injector had the symbols).
+    let _once = INSTALL.lock().unwrap();
+    if is_installed() {
+        return;
+    }
+    match unsafe { try_install(init_data) } {
         Ok(()) => log("height hook installed"),
         Err(e) => log(&format!("height hook NOT installed: {e}")),
-    });
+    }
 }
 
 fn param<'a>(data: &'a str, key: &str) -> Option<&'a str> {

@@ -77,7 +77,9 @@ fn inject(pid: u32, data: &Path, dll: &Path, dump: bool, max: u32) -> Result<u32
     // Explorer stock (it fails closed), so report but carry on.
     match find_module(pid, "Windows.UI.FileExplorer.dll").map(|p| symbols::resolve(&p, data)) {
         Some(Ok(info)) => init = format!("{init};{}", info.init_data()),
-        Some(Err(e)) => println!("pid {pid}: height hook unavailable: {e}"),
+        // Without it the TAP would stay stock (it fails closed), so don't attach
+        // yet: a later run with the symbols does.
+        Some(Err(e)) => return Err(format!("height hook unavailable: {e}")),
         None => return Err("Windows.UI.FileExplorer.dll not loaded (no Explorer window yet)".into()),
     }
     let udk = find_module(pid, "Microsoft.Internal.FrameworkUdk.dll").ok_or("Microsoft.Internal.FrameworkUdk.dll not loaded")?;
@@ -122,6 +124,24 @@ fn main() {
         eprintln!("no --pid given");
         std::process::exit(2);
     }
+    // One run at a time (they share the symbol cache and the staged DLL).
+    let _lock = {
+        use std::os::windows::fs::OpenOptionsExt;
+        let _ = std::fs::create_dir_all(&data);
+        let path = data.join("injector.lock");
+        let mut lock = None;
+        for _ in 0..1200 {
+            // share_mode(0): exclusive while this run holds it.
+            match std::fs::OpenOptions::new().create(true).write(true).share_mode(0).open(&path) {
+                Ok(f) => {
+                    lock = Some(f);
+                    break;
+                }
+                Err(_) => std::thread::sleep(std::time::Duration::from_millis(250)),
+            }
+        }
+        lock
+    };
     let dump = args.iter().any(|a| a == "--dump");
     let max: u32 = get("--max").and_then(|s| s.parse().ok()).unwrap_or(32);
 
