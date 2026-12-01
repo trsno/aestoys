@@ -228,13 +228,15 @@ unsafe extern "system" fn on_window_created(_: HWINEVENTHOOK, _: u32, hwnd: HWND
     if String::from_utf16_lossy(&class[..n]) != "Microsoft.UI.Content.DesktopChildSiteBridge" {
         return;
     }
-    // The endpoint appears around the time the XAML host window does; try at
-    // once, then a few more times until a new thread is being watched.
+    // The endpoint appears some time after the XAML host window (up to a
+    // second or more on a cold start): poll every 50 ms, for up to 3 s, until
+    // a new thread is being watched, so the window is attached as soon as it can be.
     std::thread::spawn(|| {
         guard("self attach", (), || unsafe {
             let before = watched_threads();
-            for wait in [150u64, 100, 150, 250, 500, 1000] {
-                std::thread::sleep(std::time::Duration::from_millis(wait));
+            // (The first try waits 150 ms: attaching sooner ran into Explorer still building the header.)
+            for i in 0..60 {
+                std::thread::sleep(std::time::Duration::from_millis(if i == 0 { 150 } else { 50 }));
                 attach_endpoints();
                 std::thread::sleep(std::time::Duration::from_millis(20));
                 if watched_threads() > before {
