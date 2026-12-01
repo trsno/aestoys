@@ -168,6 +168,11 @@ public sealed class ClipboardSettings
     public bool AlternateRows { get; set; }
     /// <summary>Numbers the first 10 clips; Ctrl+1...0 pastes them (Ditto's quick paste). Off: no numbers, no shortcut.</summary>
     public bool QuickPasteNumbers { get; set; }
+    /// <summary>Whole-window opacity, 30-100 %. Below 100 the window is layered with a uniform
+    /// alpha (DWM blends it on the GPU; nothing redraws on the CPU).</summary>
+    public int Opacity { get; set; } = 100;
+    /// <summary>Acrylic backdrop (blurs what's behind) instead of Mica.</summary>
+    public bool Blur { get; set; }
     public bool DittoImported { get; set; }
     public double Width { get; set; } = 460;
     public double Height { get; set; } = 560;

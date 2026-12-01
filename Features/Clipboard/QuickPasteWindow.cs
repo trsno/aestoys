@@ -305,6 +305,7 @@ internal sealed class QuickPasteWindow : FluentWindow
         _search.Text = "";
         Load();
         if (!IsLoaded) { Show(); Hide(); }   // create the handle so it can be placed in pixels
+        ApplyLook();
         Place();
         Show();
         AltTab.AltTabController.Activate(new WindowInteropHelper(this).Handle);
@@ -312,6 +313,30 @@ internal sealed class QuickPasteWindow : FluentWindow
         _search.Focus();
         Keyboard.Focus(_search);
     }
+
+    /// <summary>Blur (Acrylic or Mica) and opacity from the settings; only touches what changed.</summary>
+    private void ApplyLook()
+    {
+        var c = _settings.Tools.Clipboard;
+        var backdrop = c.Blur ? WindowBackdropType.Acrylic : WindowBackdropType.Mica;
+        if (WindowBackdropType != backdrop) WindowBackdropType = backdrop;
+
+        int alpha = Math.Clamp(c.Opacity, 30, 100) * 255 / 100;
+        if (alpha == _alpha) return;
+        _alpha = alpha;
+        var h = new WindowInteropHelper(this).Handle;
+        long ex = (long)Native.GetWindowLongPtr(h, Native.GWL_EXSTYLE);
+        if (alpha >= 255)
+        {
+            // Fully opaque: drop the layered style so DWM composites it like any other window.
+            if ((ex & Native.WS_EX_LAYERED) != 0) Native.SetWindowLongPtr(h, Native.GWL_EXSTYLE, (IntPtr)(ex & ~Native.WS_EX_LAYERED));
+            return;
+        }
+        if ((ex & Native.WS_EX_LAYERED) == 0) Native.SetWindowLongPtr(h, Native.GWL_EXSTYLE, (IntPtr)(ex | Native.WS_EX_LAYERED));
+        SetLayeredWindowAttributes(h, 0, (byte)alpha, 2 /* LWA_ALPHA */);
+    }
+    private int _alpha = 255;
+    [DllImport("user32.dll")] private static extern bool SetLayeredWindowAttributes(IntPtr hwnd, uint key, byte alpha, uint flags);
 
     public void ReloadIfVisible()
     {

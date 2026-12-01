@@ -133,6 +133,8 @@ public sealed class ToolsPage : Page
                 body.Children.Add(Switch("Number the first 10 clips (Ctrl+1…0 pastes them)", () => T.Clipboard.QuickPasteNumbers, v => T.Clipboard.QuickPasteNumbers = v));
                 body.Children.Add(Switch("Alternating row colours", () => T.Clipboard.AlternateRows, v => T.Clipboard.AlternateRows = v));
                 body.Children.Add(Slider("Lines of text shown per clip", 1, 10, () => T.Clipboard.PreviewLines, v => T.Clipboard.PreviewLines = v, "lines"));
+                body.Children.Add(Slider("Window opacity", 30, 100, () => T.Clipboard.Opacity, v => T.Clipboard.Opacity = v, "%"));
+                body.Children.Add(Switch("Blur what's behind the window (Acrylic)", () => T.Clipboard.Blur, v => T.Clipboard.Blur = v));
                 body.Children.Add(Note("Copies that password managers mark as private aren't saved."));
             });
 
