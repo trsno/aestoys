@@ -361,6 +361,12 @@ unsafe fn apply_element(vts: &IVisualTreeService2, diag: &IXamlDiagnostics, hand
     }
     if !changes.is_empty() {
         map(&mut APPLIED.lock().unwrap()).entry(handle).or_default().extend(changes);
+        // Have Explorer re-measure the header as soon as the layout is in
+        // (30 ms after the last change, so a burst of elements re-measures once),
+        // instead of showing the compact row inside the stock-height header.
+        if let Some((hwnd, _, _)) = map(&mut THREADS.lock().unwrap()).get(&GetCurrentThreadId()) {
+            SetTimer(HWND(*hwnd as *mut c_void), RELAYOUT_TIMER, 30, None);
+        }
     }
     let mut pending = PENDING.lock().unwrap();
     let pending = map(&mut pending);
@@ -450,7 +456,9 @@ unsafe fn relayout() {
     unsafe extern "system" fn each(hwnd: HWND, _: LPARAM) -> BOOL {
         let mut class = [0u16; 32];
         let n = GetClassNameW(hwnd, &mut class) as usize;
-        if String::from_utf16_lossy(&class[..n]) == "CabinetWClass" && IsWindowVisible(hwnd).as_bool() {
+        // Hidden windows too: Explorer keeps one ready, hidden, for the next
+        // Win+E, and it should show up already compact.
+        if String::from_utf16_lossy(&class[..n]) == "CabinetWClass" {
             let mut r = RECT::default();
             if GetWindowRect(hwnd, &mut r).is_ok() {
                 let flags = SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER;

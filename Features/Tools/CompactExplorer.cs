@@ -38,9 +38,16 @@ internal sealed class CompactExplorer : IDisposable
     private readonly List<(uint Pid, DateTime Due)> _queue = new();
     private bool _running;
 
+    private const uint EVENT_OBJECT_CREATE = 0x8000, GA_ROOT = 2;
+    private readonly Win32.WinEventProc _createProc;
+    private IntPtr _createHook;
+    /// <summary>Explorer processes the add-on is in (or being put in right now).</summary>
+    private readonly HashSet<uint> _attached = new();
+
     public CompactExplorer()
     {
         _proc = OnWinEvent;
+        _createProc = OnCreated;
         _timer.Tick += (_, _) => Flush();
     }
 
@@ -58,6 +65,7 @@ internal sealed class CompactExplorer : IDisposable
         if (enabled)
         {
             _hook = Win32.SetWinEventHook(Win32.EVENT_OBJECT_SHOW, Win32.EVENT_OBJECT_SHOW, IntPtr.Zero, _proc, 0, 0, Win32.WINEVENT_SKIPOWNPROCESS);
+            _createHook = Win32.SetWinEventHook(EVENT_OBJECT_CREATE, EVENT_OBJECT_CREATE, IntPtr.Zero, _createProc, 0, 0, Win32.WINEVENT_SKIPOWNPROCESS);
             foreach (var p in Process.GetProcessesByName("explorer"))
             {
                 Enqueue((uint)p.Id, TimeSpan.Zero);
@@ -67,6 +75,7 @@ internal sealed class CompactExplorer : IDisposable
         else
         {
             if (_hook != IntPtr.Zero) { Win32.UnhookWinEvent(_hook); _hook = IntPtr.Zero; }
+            if (_createHook != IntPtr.Zero) { Win32.UnhookWinEvent(_createHook); _createHook = IntPtr.Zero; }
             _queue.Clear();
             _timer.Stop();
         }
@@ -83,6 +92,31 @@ internal sealed class CompactExplorer : IDisposable
         if (idObject != 0 || hwnd == IntPtr.Zero || Win32.ClassName(hwnd) != "CabinetWClass") return;
         Native.GetWindowThreadProcessId(hwnd, out uint pid);
         foreach (var delay in Attempts) Enqueue(pid, delay);
+    }
+
+    /// <summary>The first window of an Explorer process the add-on isn't in yet (after Explorer starts,
+    /// or a separate-process window): its XAML header window is created a few hundred ms before the
+    /// header is drawn. Attach right then, retrying until Explorer has loaded XAML, so the window
+    /// never shows the stock header. Windows of a process already attached are handled inside Explorer.</summary>
+    private void OnCreated(IntPtr hook, uint evt, IntPtr hwnd, int idObject, int idChild, uint thread, uint time)
+    {
+        if (idObject != 0 || hwnd == IntPtr.Zero || Win32.ClassName(hwnd) != "Microsoft.UI.Content.DesktopChildSiteBridge") return;
+        IntPtr root = Win32.GetAncestor(hwnd, GA_ROOT);
+        if (root == IntPtr.Zero || Win32.ClassName(root) != "CabinetWClass") return;
+        Native.GetWindowThreadProcessId(hwnd, out uint pid);
+        if (!_attached.Add(pid)) return;
+        string args = $"--data \"{DataDir}\" --pid {pid}";
+        Task.Run(() =>
+        {
+            var until = DateTime.UtcNow.AddSeconds(5);
+            while (_running && DateTime.UtcNow < until)
+            {
+                if (RunInjector(args, logFailure: false)) return;
+                System.Threading.Thread.Sleep(50);
+            }
+            // Not yet: the show-time attempts (and their retries) take over.
+            System.Windows.Application.Current?.Dispatcher.BeginInvoke(() => _attached.Remove(pid));
+        });
     }
 
     private void Enqueue(uint pid, TimeSpan delay)
@@ -119,7 +153,7 @@ internal sealed class CompactExplorer : IDisposable
     private int _failures;
 
     /// <summary>Runs the injector; true when it attached to at least one process.</summary>
-    private static bool RunInjector(string args)
+    private static bool RunInjector(string args, bool logFailure = true)
     {
         try
         {
@@ -133,9 +167,13 @@ internal sealed class CompactExplorer : IDisposable
             if (p is null) return false;
             string output = p.StandardOutput.ReadToEnd() + p.StandardError.ReadToEnd();
             if (!p.WaitForExit(180_000)) { p.Kill(); output += "timed out\n"; }
-            Directory.CreateDirectory(Path.Combine(DataDir, "logs"));
-            File.AppendAllText(Path.Combine(DataDir, "logs", "injector.log"), $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss}] {args}\n{output}");
-            return p.HasExited && p.ExitCode == 0;
+            bool ok = p.HasExited && p.ExitCode == 0;
+            if (ok || logFailure)
+            {
+                Directory.CreateDirectory(Path.Combine(DataDir, "logs"));
+                File.AppendAllText(Path.Combine(DataDir, "logs", "injector.log"), $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss.fff}] {args}\n{output}");
+            }
+            return ok;
         }
         catch (Exception e) { App.Log("compact explorer: injector failed: " + e.Message); return false; }
     }

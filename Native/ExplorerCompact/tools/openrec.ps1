@@ -3,7 +3,7 @@
 # the header changes. Shows what the user sees while a window opens.
 # -Launch: run explorer.exe (as Win+E does) and record whichever Explorer window appears.
 # Neither -Folder nor -Launch: wait up to -WaitSeconds for the user to open a window.
-param([string]$Folder, [string]$OutDir, [switch]$Launch, [int]$WaitSeconds = 8)
+param([string]$Folder, [string]$OutDir, [switch]$Launch, [string]$LaunchArgs = "", [int]$WaitSeconds = 8)
 Add-Type -AssemblyName System.Drawing
 Add-Type -ReferencedAssemblies System.Drawing @'
 using System; using System.Drawing; using System.Runtime.InteropServices; using System.Diagnostics; using System.Collections.Generic;
@@ -17,7 +17,7 @@ public static class REC {
   static List<IntPtr> Visible() { var o = new List<IntPtr>(); EnumWindows((h, l) => { var s = new System.Text.StringBuilder(64); GetClassName(h, s, 64); if (s.ToString() == "CabinetWClass" && IsWindowVisible(h)) o.Add(h); return true; }, IntPtr.Zero); return o; }
   static List<IntPtr> before;
   public static void Snapshot() { before = Visible(); }
-  public static void Launch() { System.Diagnostics.Process.Start("explorer.exe"); }
+  public static void Launch(string args) { System.Diagnostics.Process.Start("explorer.exe", args); }
   [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out R r);
   public struct R { public int L,T,Rt,B; }
   public static string Run(string title, string dir, int waitMs) {
@@ -45,7 +45,7 @@ public static class REC {
 '@
 New-Item -ItemType Directory -Force $OutDir | Out-Null; Remove-Item "$OutDir\*.png" -EA SilentlyContinue
 if ($Launch) {
-  [REC]::Snapshot(); [REC]::Launch()
+  [REC]::Snapshot(); [REC]::Launch($LaunchArgs)
   [REC]::Run($null, $OutDir, 8000)
 } elseif (-not $Folder) {
   [REC]::Snapshot()
