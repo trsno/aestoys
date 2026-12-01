@@ -49,7 +49,7 @@ internal sealed class StartLauncher : IDisposable
         _window.Message += OnMouse;
         LoadItems();
         if (Measure() is { } g) LoadIcons(g.Icon);   // load icons now so the first hover is instant too
-        _timer = new DispatcherTimer(TimeSpan.FromMilliseconds(20), DispatcherPriority.Normal, (_, _) => Tick(), Dispatcher.CurrentDispatcher);
+        _timer = new DispatcherTimer(FastTick, DispatcherPriority.Normal, (_, _) => Tick(), Dispatcher.CurrentDispatcher);
     }
 
     /// <summary>Re-reads the folder (after a settings change).</summary>
@@ -90,6 +90,7 @@ internal sealed class StartLauncher : IDisposable
     }
 
     private int _iconGen;
+    private static readonly TimeSpan FastTick = TimeSpan.FromMilliseconds(20), SlowTick = TimeSpan.FromMilliseconds(100);
 
     /// <summary>
     /// Loads the icons in the background (the first time, or after a change, that starts the icon
@@ -300,6 +301,11 @@ internal sealed class StartLauncher : IDisposable
         int mx = pt.X, my = pt.Y;
         bool inY = my >= g.Ty && my < g.Ty + g.Th;
         bool inStart = inY && mx >= g.Tx && mx < g.Tx + g.StartW;
+        // Far from the taskbar nothing can happen soon: check 10x a second instead of 50x (measured:
+        // the 20 ms tick was most of aestoys's idle CPU). Near it, or while shown, every 20 ms.
+        bool near = _shown || Math.Abs(my - (g.Ty + g.Th / 2)) < g.Th / 2 + 300;
+        var want = near ? FastTick : SlowTick;
+        if (_timer.Interval != want) _timer.Interval = want;
         if (!_shown && !inStart) { _hoverAt = 0; return; }   // fast path: mouse not on Start
 
         if (!_shown)
