@@ -27,8 +27,9 @@ internal sealed class CompactExplorer : IDisposable
     public static string RulesPath => Path.Combine(DataDir, "rules.txt");
     private static string Injector => Path.Combine(AppContext.BaseDirectory, "explorer-compact.exe");
 
-    /// <summary>A new Explorer window gets its XAML a moment after it shows; try then and once more later.</summary>
-    private static readonly TimeSpan[] Attempts = { TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(4) };
+    /// <summary>A new Explorer window gets its XAML a moment after it shows; try soon and twice more later.
+    /// (Windows of a process the add-on is already in are attached from inside Explorer, at once.)</summary>
+    private static readonly TimeSpan[] Attempts = { TimeSpan.FromSeconds(0.3), TimeSpan.FromSeconds(1.5), TimeSpan.FromSeconds(4) };
 
     private readonly Win32.WinEventProc _proc;
     private IntPtr _hook;

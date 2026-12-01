@@ -114,11 +114,12 @@ fn inject(pid: u32, data: &Path, dll: &Path, dump: bool, max: u32) -> Result<u32
         let ixde: InitializeXamlDiagnosticsEx = std::mem::transmute(proc_addr);
 
         let dll_w = HSTRING::from(dll.as_os_str());
-        let init_w = HSTRING::from(init.as_str());
         let empty = HSTRING::new();
         let mut ok = 0;
         for i in 1..=max {
-            let name = HSTRING::from(format!("WinUIVisualDiagConnection{i}"));
+            let ep = format!("WinUIVisualDiagConnection{i}");
+            let name = HSTRING::from(ep.as_str());
+            let init_w = HSTRING::from(format!("{init};ep={ep}"));
             let hr = ixde(PCWSTR(name.as_ptr()), pid, PCWSTR(empty.as_ptr()), PCWSTR(dll_w.as_ptr()), CLSID_TAP, PCWSTR(init_w.as_ptr()));
             if hr.is_ok() {
                 ok += 1;
@@ -165,6 +166,8 @@ fn main() {
         lock
     };
     let dump = args.iter().any(|a| a == "--dump");
+    // --force: attach even if the process already has the TAP (tests only).
+    let force = args.iter().any(|a| a == "--force");
     let max: u32 = get("--max").and_then(|s| s.parse().ok()).unwrap_or(32);
 
     let _ = std::fs::create_dir_all(&data);
@@ -186,14 +189,15 @@ fn main() {
         // A process that already has a TAP keeps it: a second copy (from a newer
         // build) would fight the first over the hook and the header. A new build
         // takes over when Explorer restarts.
-        let loaded = match loaded_taps(pid) {
-            taps if taps.len() > 1 => {
-                println!("pid {pid}: several add-on builds are loaded; restart Explorer to clean up");
-                continue;
-            }
-            mut taps => taps.pop(),
-        };
-        let dll = loaded.as_deref().unwrap_or(&dll);
+        // Reconnecting a window's diagnostics endpoint invalidates everything
+        // the TAP holds for it, so a process that has the TAP is left alone:
+        // the TAP attaches that process's new windows itself.
+        if !loaded_taps(pid).is_empty() && !force {
+            println!("pid {pid}: already attached");
+            total += 1;
+            continue;
+        }
+        let dll = &dll;
         match inject(pid, &data, dll, dump, max) {
             Ok(n) => {
                 println!("pid {pid}: {n} connection(s)");
