@@ -162,7 +162,7 @@ internal sealed class ColorEditorWindow : FluentWindow
                 l.SetResourceReference(TextBlock.ForegroundProperty, "TextFillColorSecondaryBrush");
                 card.Children.Add(l);
             }
-            var v = new System.Windows.Controls.TextBox { Text = value, IsReadOnly = true, BorderThickness = new Thickness(0), Background = Brushes.Transparent, VerticalAlignment = VerticalAlignment.Center, FontFamily = new FontFamily("Cascadia Mono, Consolas") };
+            var v = new System.Windows.Controls.TextBox { Text = value, IsReadOnly = true, BorderThickness = new Thickness(0), Background = Brushes.Transparent, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 0), FontFamily = new FontFamily("Cascadia Mono, Consolas") };
             v.SetResourceReference(Control.ForegroundProperty, "TextFillColorPrimaryBrush");
             Grid.SetColumn(v, 1);
             card.Children.Add(v);
