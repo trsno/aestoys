@@ -263,7 +263,8 @@ internal static class LocksmithScanner
 
     // ---------------------------------------------------------------- helpers
 
-    private static readonly Dictionary<string, string?> DeviceCache = new(StringComparer.OrdinalIgnoreCase);
+    // Two scans can run at once (Reload during a scan, End all): a plain Dictionary could corrupt.
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, string?> DeviceCache = new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>C:\x → \Device\HarddiskVolume3\x (UNC paths → \Device\Mup\server\share\x).</summary>
     private static string? KernelName(string path)
@@ -272,12 +273,11 @@ internal static class LocksmithScanner
         if (path.StartsWith(@"\\", StringComparison.Ordinal)) return @"\Device\Mup\" + path[2..];
         if (path.Length < 2 || path[1] != ':') return null;
         string drive = path[..2];
-        if (!DeviceCache.TryGetValue(drive, out var device))
+        var device = DeviceCache.GetOrAdd(drive, d =>
         {
             var sb = new StringBuilder(1024);
-            device = QueryDosDevice(drive, sb, sb.Capacity) > 0 ? sb.ToString() : null;
-            DeviceCache[drive] = device;
-        }
+            return QueryDosDevice(d, sb, sb.Capacity) > 0 ? sb.ToString() : null;
+        });
         return device is null ? null : device + path[2..];
     }
 

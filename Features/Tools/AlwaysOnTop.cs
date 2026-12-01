@@ -36,6 +36,7 @@ internal sealed class AlwaysOnTop : IDisposable
         public Native.RECT LastRect;
         public bool LastVisible;
         public bool WeAddedLayered;
+        public bool WasTopmost;   // on top by itself before pinning (Task Manager, a video pop-out): stays so after unpinning
         public bool Alpha;   // we changed its opacity
     }
 
@@ -72,8 +73,9 @@ internal sealed class AlwaysOnTop : IDisposable
         if (hwnd == IntPtr.Zero || !Native.IsWindow(hwnd)) return;
         if (_pinned.ContainsKey(hwnd)) { Unpin(hwnd, sound: true); return; }
         if (!Eligible(hwnd)) return;
+        bool wasTopmost = (Native.GetWindowLongPtr(hwnd, Native.GWL_EXSTYLE).ToInt64() & WS_EX_TOPMOST) != 0;
         Native.SetWindowPos(hwnd, Win32.HWND_TOPMOST, 0, 0, 0, 0, Win32.SWP_NOMOVE | Win32.SWP_NOSIZE | Win32.SWP_NOACTIVATE);
-        var p = new Pinned { Hwnd = hwnd };
+        var p = new Pinned { Hwnd = hwnd, WasTopmost = wasTopmost };
         _pinned[hwnd] = p;
         if (S.ShowFrame) p.Frame = new LayeredWindow(clickThrough: true);
         EnsureHooks();
@@ -112,7 +114,7 @@ internal sealed class AlwaysOnTop : IDisposable
         if (!_pinned.Remove(hwnd, out var p)) return;
         if (Native.IsWindow(hwnd))
         {
-            Native.SetWindowPos(hwnd, HWND_NOTOPMOST, 0, 0, 0, 0, Win32.SWP_NOMOVE | Win32.SWP_NOSIZE | Win32.SWP_NOACTIVATE);
+            if (!p.WasTopmost) Native.SetWindowPos(hwnd, HWND_NOTOPMOST, 0, 0, 0, 0, Win32.SWP_NOMOVE | Win32.SWP_NOSIZE | Win32.SWP_NOACTIVATE);
             RestoreAlpha(p);
             App.Glass?.Reapply(hwnd);   // keep its remembered transparency
         }

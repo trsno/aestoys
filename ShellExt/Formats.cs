@@ -36,8 +36,11 @@ internal static class Qoi
         if (d.Length < 22 || d[0] != 'q' || d[1] != 'o' || d[2] != 'i' || d[3] != 'f') throw new InvalidDataException("not a QOI image");
         int w = (d[4] << 24) | (d[5] << 16) | (d[6] << 8) | d[7];
         int h = (d[8] << 24) | (d[9] << 16) | (d[10] << 8) | d[11];
-        if (w <= 0 || h <= 0 || (long)w * h > 400_000_000) throw new InvalidDataException("bad QOI size");
+        // 64 MP (8K x 8K) at most: this runs inside Windows' preview/thumbnail host, where a
+        // multi-GB allocation could take the host (and every other preview in it) down.
+        if (w <= 0 || h <= 0 || (long)w * h > 64_000_000) throw new InvalidDataException("bad or too large QOI size");
         var bmp = new SKBitmap(new SKImageInfo(w, h, SKColorType.Rgba8888, SKAlphaType.Unpremul));
+        if (bmp.GetPixels() == IntPtr.Zero) { bmp.Dispose(); throw new InvalidDataException("QOI image too large to decode"); }
         var px = new byte[w * h * 4];
         var index = new byte[64 * 4];
         byte r = 0, g = 0, b = 0, a = 255;
@@ -155,14 +158,19 @@ internal static class Stl
     public static List<(Vector3 a, Vector3 b, Vector3 c)> Read(byte[] f)
     {
         var tris = new List<(Vector3, Vector3, Vector3)>();
-        bool binary = f.Length >= 84 && 84 + (long)BitConverter.ToUInt32(f, 80) * 50 == f.Length;
+        // ASCII STL starts with "solid"; anything else is binary. (Some binary files start with
+        // "solid" too, so an exact size match still counts as binary.) A file cut short by the read
+        // limit keeps the triangles that are there, instead of being parsed as text.
+        bool solid = f.Length >= 5 && Encoding.ASCII.GetString(f, 0, 5).Equals("solid", StringComparison.OrdinalIgnoreCase);
+        bool binary = f.Length >= 84 && (!solid || 84 + (long)BitConverter.ToUInt32(f, 80) * 50 == f.Length);
         if (binary)
         {
-            int n = (int)BitConverter.ToUInt32(f, 80);
+            int n = (int)Math.Min(BitConverter.ToUInt32(f, 80), (uint)((f.Length - 84) / 50));
             for (int i = 0, p = 84; i < n; i++, p += 50)
                 tris.Add((V(f, p + 12), V(f, p + 24), V(f, p + 36)));
             return tris;
         }
+        if (f.Length > 64 << 20) throw new InvalidDataException("ASCII STL too large to preview");
         var verts = new List<Vector3>(3);
         foreach (var raw in Encoding.ASCII.GetString(f).Split('\n'))
         {
