@@ -157,6 +157,11 @@ public partial class App : Application
         base.OnStartup(e);
         DispatcherUnhandledException += (_, ex) => { Log(ex.Exception.ToString()); ex.Handled = true; };
         Settings = AppSettings.Load();
+        // With Coverflow on the compositor, no window needs WPF's GPU renderer, and it costs ~100 MB
+        // (the graphics driver it loads) the first time any WPF window is drawn. The settings,
+        // clipboard and colour windows are small and mostly still: drawn on the CPU instead.
+        if (Features.AltTab.CompositionCoverflow.Wanted)
+            System.Windows.Media.RenderOptions.ProcessRenderMode = System.Windows.Interop.RenderMode.SoftwareOnly;
         Services.MemProfile.Mark("settings loaded");
         if (!Settings.StartWithWindows && Services.Startup.RunKeyExists) Settings.StartWithWindows = true; // migrate 0.1 setting
         if (e.Args.Contains("--import-powertoys", StringComparer.OrdinalIgnoreCase))
@@ -217,6 +222,9 @@ public partial class App : Application
         Services.MemProfile.Mark("feature settings applied");
         if (Services.MemProfile.On)
         {
+            // Which WPF window gets drawn first (that is when WPF's GPU renderer loads).
+            EventManager.RegisterClassHandler(typeof(Window), FrameworkElement.LoadedEvent, new RoutedEventHandler((o, _) => Services.MemProfile.Mark("window loaded: " + o.GetType().Name)));
+            EventManager.RegisterClassHandler(typeof(System.Windows.Controls.ContextMenu), System.Windows.Controls.ContextMenu.OpenedEvent, new RoutedEventHandler((o, _) => Services.MemProfile.Mark("context menu opened")));
             Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.ApplicationIdle, () => Services.MemProfile.Mark("first idle"));
             var later = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(20) };
             later.Tick += (_, _) => { later.Stop(); Services.MemProfile.Mark("idle 20 s"); GC.Collect(); GC.WaitForPendingFinalizers(); GC.Collect(); Services.MemProfile.Mark("idle 20 s, after full GC"); };

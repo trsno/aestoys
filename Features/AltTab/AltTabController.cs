@@ -27,7 +27,20 @@ internal sealed class AltTabController : IDisposable
     private readonly DispatcherTimer _release;
     private static readonly TimeSpan ReleaseAfter = TimeSpan.FromSeconds(60);
     private SwitcherWindow? _grid;
-    private CoverflowWindow? _coverflow;
+    private ISwitcherView? _coverflow;
+
+    /// <summary>The Coverflow view: the compositor version while its flag file exists, else WPF.</summary>
+    private ISwitcherView NewCoverflow()
+    {
+        if (CompositionCoverflow.Wanted)
+        {
+            try { return new CompositionCoverflow(); }
+            catch (Exception e) { App.Log("composition coverflow unavailable, using WPF: " + e.Message); }
+        }
+        var w = new CoverflowWindow();
+        new System.Windows.Interop.WindowInteropHelper(w).EnsureHandle();
+        return w;
+    }
     private ISwitcherView? _view;
 
     // Set on the hook thread, read on both; everything else runs on the UI thread.
@@ -51,7 +64,8 @@ internal sealed class AltTabController : IDisposable
         // Build the switcher window ahead of time so the first Alt+Tab doesn't pay for it.
         dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, () =>
         {
-            if (_settings.Coverflow.Enabled) new System.Windows.Interop.WindowInteropHelper((System.Windows.Window)(_coverflow ??= Wire(new CoverflowWindow()))).EnsureHandle();
+            // The compositor version is built on first use (its graphics device costs memory).
+            if (_settings.Coverflow.Enabled) { if (!CompositionCoverflow.Wanted) _coverflow ??= Wire(NewCoverflow()); }
             else new System.Windows.Interop.WindowInteropHelper((System.Windows.Window)(_grid ??= Wire(new SwitcherWindow()))).EnsureHandle();
             Services.MemProfile.Mark("switcher window pre-built");
         });
@@ -149,7 +163,7 @@ internal sealed class AltTabController : IDisposable
             _dispatcher.BeginInvoke(DispatcherPriority.Input, () =>
             {
                 if (_active && _coverflow is null && _settings.Coverflow.Enabled)
-                    new System.Windows.Interop.WindowInteropHelper((System.Windows.Window)(_coverflow = Wire(new CoverflowWindow()))).EnsureHandle();
+                    _coverflow = Wire(NewCoverflow());
             });
     }
 
@@ -253,7 +267,7 @@ internal sealed class AltTabController : IDisposable
     {
         _showDelay.Stop();
         if (!_active) return;
-        _view = _settings.Coverflow.Enabled ? (_coverflow ??= Wire(new CoverflowWindow())) : (_grid ??= Wire(new SwitcherWindow()));
+        _view = _settings.Coverflow.Enabled ? (_coverflow ??= Wire(NewCoverflow())) : (_grid ??= Wire(new SwitcherWindow()));
         _view.ShowOn(_monitor, _items, _index);
     }
 
@@ -284,10 +298,11 @@ internal sealed class AltTabController : IDisposable
     {
         _release.Stop();
         if (_active || _coverflow is null) return;
+        bool wpf = _coverflow is CoverflowWindow;
         _coverflow.CloseView();
         _coverflow = null;
         GC.Collect(); GC.WaitForPendingFinalizers(); GC.Collect();
-        CoverflowWindow.PumpRender();   // WPF frees the memory only once it draws again
+        if (wpf) CoverflowWindow.PumpRender();   // WPF frees the memory only once it draws again
     }
 
     private void Cancel()
