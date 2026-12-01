@@ -35,7 +35,12 @@ internal sealed class AltTabController : IDisposable
         if (CompositionCoverflow.Wanted)
         {
             try { return new CompositionCoverflow(); }
-            catch (Exception e) { App.Log("composition coverflow unavailable, using WPF: " + e.Message); }
+            catch (Exception e)
+            {
+                App.Log("composition coverflow unavailable, using WPF: " + e.Message);
+                // WPF was put in software mode for the compositor version; its 3D view needs the GPU.
+                System.Windows.Media.RenderOptions.ProcessRenderMode = System.Windows.Interop.RenderMode.Default;
+            }
         }
         var w = new CoverflowWindow();
         new System.Windows.Interop.WindowInteropHelper(w).EnsureHandle();

@@ -49,7 +49,6 @@ internal sealed class CompositionCoverflow : ISwitcherView
     {
         public required SwitchItem Item;
         public required SpriteVisual Visual;
-        public CompositionDrawingSurface? Surface;
         public double W, H;
         public Pose To;
     }
@@ -71,9 +70,16 @@ internal sealed class CompositionCoverflow : ISwitcherView
     private IntPtr _d3d, _d3dContext;
     private CompositionGraphicsDevice? _gfx;
     private CompositionDrawingSurface? _titleSurface, _iconSurface;
+    /// <summary>
+    /// Each window's snapshot surface and the bitmap it was made from, kept between opens until the
+    /// view is released: reopening reuses them instead of copying every snapshot to the GPU again.
+    /// </summary>
+    private readonly Dictionary<IntPtr, (BitmapSource Source, CompositionDrawingSurface Surface)> _surfaces = new();
 
     private readonly List<Node> _nodes = new();
-    private readonly Queue<(Node node, BitmapSource bmp)> _textures = new();
+    /// <summary>Images waiting to go to the GPU; a null bitmap means "the cached snapshot or a placeholder".</summary>
+    private readonly Queue<(Node node, BitmapSource? bmp)> _textures = new();
+    private CompositionColorBrush? _pending;
     private readonly DispatcherTimer _uploadTimer;
     private readonly Random _rng = new();
     private int _selected;
@@ -130,6 +136,8 @@ internal sealed class CompositionCoverflow : ISwitcherView
         _root.Children.InsertAtTop(_title);
 
         _uploadTimer = new DispatcherTimer(TimeSpan.FromMilliseconds(16), DispatcherPriority.Background, (_, _) => UploadOne(), _dispatcher) { IsEnabled = false };
+        // Made here, during Alt+Tab's show delay, rather than when the view opens (~70 ms).
+        EnsureDevice();
         Perf.Log($"composition coverflow: created in {Perf.Ms(t0):0.0} ms");
     }
 
@@ -168,11 +176,15 @@ internal sealed class CompositionCoverflow : ISwitcherView
         _dim.Opacity = (float)dim;
 
         WindowCapture.Prune();
+        foreach (var gone in _surfaces.Keys.Where(h => !Native.IsWindow(h)).ToList()) { _surfaces[gone].Surface.Dispose(); _surfaces.Remove(gone); }
         var accent = AccentColor.Get();
         _frameShape.StrokeBrush = _comp.CreateColorBrush(Windows.UI.Color.FromArgb(255, accent.R, accent.G, accent.B));
-        foreach (var item in items) _nodes.Add(CreateNode(item));
-        if (Perf.Enabled) Perf.Log($"composition coverflow: {_nodes.Count} cards " + Mem());
+        // Only the cards near the selection get their image now; the others start as a plain tile
+        // and fill in from the upload timer (copying 20+ snapshots up front took ~300 ms).
         _selected = index < 0 ? 0 : index;
+        _pending ??= _comp.CreateColorBrush(Windows.UI.Color.FromArgb(255, 0x2B, 0x2B, 0x2B));
+        for (int i = 0; i < items.Count; i++) _nodes.Add(CreateNode(items[i], near: NearSelection(i, items.Count)));
+        if (Perf.Enabled) Perf.Log($"composition coverflow: {_nodes.Count} cards " + Mem());
         Layout(initial: true);
         UpdateCaption();
         if (Perf.Enabled) Perf.Log("composition coverflow: caption " + Mem());
@@ -187,9 +199,11 @@ internal sealed class CompositionCoverflow : ISwitcherView
     public void Select(int index)
     {
         if (_nodes.Count == 0) return;
+        long t0 = Perf.Now;
         _selected = index;
         Layout(initial: false);
         UpdateCaption();
+        if (Perf.Enabled) Perf.Log($"composition coverflow: select {Perf.Ms(t0):0.0} ms ({_nodes.Count} cards)");
     }
 
     public void HideView()
@@ -204,6 +218,8 @@ internal sealed class CompositionCoverflow : ISwitcherView
     public void CloseView()
     {
         HideView();
+        foreach (var e in _surfaces.Values) e.Surface.Dispose();
+        _surfaces.Clear();
         _titleSurface?.Dispose(); _titleSurface = null;
         _iconSurface?.Dispose(); _iconSurface = null;
         _gfx?.Dispose(); _gfx = null;
@@ -219,7 +235,7 @@ internal sealed class CompositionCoverflow : ISwitcherView
         _textures.Clear();
         _frame.Parent?.Children.Remove(_frame);
         _scene.Children.RemoveAll();
-        foreach (var n in _nodes) { n.Visual.Dispose(); n.Surface?.Dispose(); }
+        foreach (var n in _nodes) n.Visual.Dispose();
         _nodes.Clear();
         _title.Brush = null;
         _overlayIcon.Brush = null;
@@ -236,7 +252,13 @@ internal sealed class CompositionCoverflow : ISwitcherView
 
     // ---------------------------------------------------------------- snapshots
 
-    private Node CreateNode(SwitchItem item)
+    private bool NearSelection(int i, int count)
+    {
+        int d = Math.Abs(i - _selected);
+        return Math.Min(d, count - d) <= 3;
+    }
+
+    private Node CreateNode(SwitchItem item, bool near)
     {
         double w = 800, h = 500;
         if (!item.IsMinimized && Native.DwmGetWindowAttribute(item.Hwnd, Native.DWMWA_EXTENDED_FRAME_BOUNDS, out Native.RECT fr, Marshal.SizeOf<Native.RECT>()) == 0 && fr.Width > 0)
@@ -254,7 +276,17 @@ internal sealed class CompositionCoverflow : ISwitcherView
         visual.RotationAxis = new Vector3(0, 1, 0);
         visual.BackfaceVisibility = CompositionBackfaceVisibility.Visible;
         var node = new Node { Item = item, Visual = visual, W = w, H = h };
-        SetImage(node, WindowCapture.Cached(item.Hwnd, w / h) ?? WindowCapture.Placeholder(item, w / h));
+        var cached = WindowCapture.Cached(item.Hwnd, w / h);
+        if (_surfaces.TryGetValue(item.Hwnd, out var kept) && (cached is null || ReferenceEquals(kept.Source, cached)))
+            Show(node, kept.Surface);   // same snapshot as last time (or nothing newer): no upload
+        else if (near)
+            SetImage(node, cached ?? WindowCapture.Placeholder(item, w / h));
+        else
+        {
+            node.Visual.Brush = _pending;
+            _textures.Enqueue((node, cached));
+            _uploadTimer.Start();
+        }
         return node;
     }
 
@@ -262,12 +294,16 @@ internal sealed class CompositionCoverflow : ISwitcherView
     {
         var surface = Upload(bmp);
         if (surface is null) return;
+        Show(node, surface);
+        if (_surfaces.TryGetValue(node.Item.Hwnd, out var old)) old.Surface.Dispose();
+        _surfaces[node.Item.Hwnd] = (bmp, surface);
+    }
+
+    private void Show(Node node, CompositionDrawingSurface surface)
+    {
         var brush = _comp.CreateSurfaceBrush(surface);
         brush.Stretch = CompositionStretch.Fill;
-        var old = node.Surface;
         node.Visual.Brush = brush;
-        node.Surface = surface;
-        old?.Dispose();
     }
 
     /// <summary>Same as the WPF version: two worker threads, nearest to the selection first.</summary>
@@ -307,11 +343,17 @@ internal sealed class CompositionCoverflow : ISwitcherView
     /// </summary>
     private void UploadOne()
     {
-        if (_textures.Count == 0) { _uploadTimer.Stop(); return; }
         if (Perf.Now < _settleAt) return;
-        var (node, bmp) = _textures.Dequeue();
-        if (_nodes.Contains(node)) SetImage(node, bmp);
-        if (Perf.Enabled) Perf.Log($"composition coverflow: uploaded {bmp.PixelWidth}x{bmp.PixelHeight} " + Mem());
+        long start = Perf.Now;
+        while (_textures.Count > 0 && Perf.Ms(start) < 8)   // a few per tick, ~8 ms of work at most
+        {
+            var (node, bmp) = _textures.Dequeue();
+            if (!_nodes.Contains(node)) continue;
+            bmp ??= WindowCapture.Cached(node.Item.Hwnd, node.W / node.H) ?? WindowCapture.Placeholder(node.Item, node.W / node.H);
+            SetImage(node, bmp);
+            if (Perf.Enabled) Perf.Log($"composition coverflow: uploaded {bmp.PixelWidth}x{bmp.PixelHeight} " + Mem());
+        }
+        if (_textures.Count == 0) _uploadTimer.Stop();
     }
 
     // ---------------------------------------------------------------- layout and animation
@@ -332,7 +374,9 @@ internal sealed class CompositionCoverflow : ISwitcherView
         {
             var n = _nodes[i];
             var to = S.Style == CoverflowStyle.Timeline ? TimelinePose(i, count, yc) : CoverflowPose(i, count, yc);
+            bool wasHidden = !initial && n.To.Opacity <= 0.01;
             n.To = to;
+            if (wasHidden && to.Opacity <= 0.01) continue;   // out of view before and after: nothing to animate
             double duration = Math.Max(0.01, S.AnimationTime) * (S.RandomizeAnimationTimes ? 0.5 + _rng.NextDouble() * 0.5 : 1);
             longest = Math.Max(longest, duration);
             Animate(n, to, initial, duration);
@@ -376,22 +420,40 @@ internal sealed class CompositionCoverflow : ISwitcherView
     /// current pose) to <paramref name="end"/>, following the chosen easing curve sampled at
     /// <see cref="EaseSteps"/> points; the compositor runs it.
     /// </summary>
+    // One template of each kind, rebuilt only when the easing changes: StartAnimation copies the
+    // template with its current End and Duration, so every card can reuse it (building 4 animations
+    // of 24 keyframes per card on each Tab press took ~1.3 ms per card).
+    private Vector3KeyFrameAnimation? _vecAnim;
+    private ScalarKeyFrameAnimation? _scalarAnim;
+    private Easing _animEasing;
+
     private void Run(Visual v, string property, Vector3 end, TimeSpan duration)
     {
-        var a = _comp.CreateVector3KeyFrameAnimation();
-        a.SetVector3Parameter("End", end);
-        AddKeys(a);
-        a.Duration = duration;
-        v.StartAnimation(property, a);
+        EnsureTemplates();
+        _vecAnim!.SetVector3Parameter("End", end);
+        _vecAnim.Duration = duration;
+        v.StartAnimation(property, _vecAnim);
     }
 
     private void Run(Visual v, string property, float end, TimeSpan duration)
     {
-        var a = _comp.CreateScalarKeyFrameAnimation();
-        a.SetScalarParameter("End", end);
-        AddKeys(a);
-        a.Duration = duration;
-        v.StartAnimation(property, a);
+        EnsureTemplates();
+        _scalarAnim!.SetScalarParameter("End", end);
+        _scalarAnim.Duration = duration;
+        v.StartAnimation(property, _scalarAnim);
+    }
+
+    private void EnsureTemplates()
+    {
+        if (_vecAnim is not null && _animEasing == S.Easing) return;
+        _vecAnim?.Dispose(); _scalarAnim?.Dispose();
+        _vecAnim = _comp.CreateVector3KeyFrameAnimation();
+        _vecAnim.SetVector3Parameter("End", Vector3.Zero);
+        AddKeys(_vecAnim);
+        _scalarAnim = _comp.CreateScalarKeyFrameAnimation();
+        _scalarAnim.SetScalarParameter("End", 0);
+        AddKeys(_scalarAnim);
+        _animEasing = S.Easing;
     }
 
     private void AddKeys(KeyFrameAnimation a)
