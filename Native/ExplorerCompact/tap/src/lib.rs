@@ -36,8 +36,9 @@ use windows::Win32::Graphics::Gdi::ScreenToClient;
 use windows::Win32::System::Com::{IClassFactory, IClassFactory_Impl};
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::Shell::{DefSubclassProc, GetWindowSubclass, RemoveWindowSubclass, SetWindowSubclass};
+use windows::Win32::UI::Accessibility::{SetWinEventHook, HWINEVENTHOOK};
 use windows::Win32::System::LibraryLoader::{
-    GetModuleHandleExW, GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+    GetModuleFileNameW, GetModuleHandleW, GetProcAddress, GetModuleHandleExW, GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
 };
 use windows::Win32::System::Ole::{IObjectWithSite, IObjectWithSite_Impl};
 use windows::Win32::System::Threading::{GetCurrentThreadId, WaitForSingleObject, INFINITE};
@@ -147,6 +148,89 @@ fn current_rules() -> Arc<Vec<rules::Rule>> {
 
 /// Watches the data folder; when `enabled` or `rules.txt` changes, refreshes
 /// the state and tells every UI thread.
+// ---------------------------------------------------------------------------
+// Attaching to new windows from inside Explorer
+//
+// Each Explorer window has its own XAML thread and diagnostics endpoint. Rather
+// than wait for aestoys to notice the window and run the injector (by which
+// time the stock header has been on screen for a second), the TAP watches its
+// own process for new XAML windows and connects to their endpoints itself,
+// as soon as they exist, so the layout is in place before the first frame.
+// ---------------------------------------------------------------------------
+
+static INIT: OnceLock<String> = OnceLock::new();
+
+type InitializeXamlDiagnosticsEx = unsafe extern "system" fn(PCWSTR, u32, PCWSTR, PCWSTR, GUID, PCWSTR) -> HRESULT;
+
+/// Calls InitializeXamlDiagnosticsEx for every endpoint; already watched
+/// threads are skipped by SetSite. Returns how many connected.
+unsafe fn attach_endpoints() -> u32 {
+    let Ok(udk) = GetModuleHandleW(w!("Microsoft.Internal.FrameworkUdk.dll")) else { return 0 };
+    let Some(proc_addr) = GetProcAddress(udk, windows::core::s!("InitializeXamlDiagnosticsEx")) else { return 0 };
+    let ixde: InitializeXamlDiagnosticsEx = std::mem::transmute(proc_addr);
+    let mut path = [0u16; 1024];
+    let n = GetModuleFileNameW(this_module(), &mut path) as usize;
+    let dll = HSTRING::from_wide(&path[..n]).unwrap_or_default();
+    let init = HSTRING::from(INIT.get().map(String::as_str).unwrap_or(""));
+    let empty = HSTRING::new();
+    let pid = std::process::id();
+    let mut ok = 0;
+    for i in 1..=32 {
+        let name = HSTRING::from(format!("WinUIVisualDiagConnection{i}"));
+        if ixde(PCWSTR(name.as_ptr()), pid, PCWSTR(empty.as_ptr()), PCWSTR(dll.as_ptr()), CLSID_TAP, PCWSTR(init.as_ptr())).is_ok() {
+            ok += 1;
+        }
+    }
+    ok
+}
+
+/// Number of UI threads this TAP watches.
+fn watched_threads() -> usize {
+    map(&mut THREADS.lock().unwrap()).len()
+}
+
+unsafe extern "system" fn on_window_created(_: HWINEVENTHOOK, _: u32, hwnd: HWND, id_object: i32, _: i32, _: u32, _: u32) {
+    if id_object != 0 {
+        return;
+    }
+    let mut class = [0u16; 64];
+    let n = GetClassNameW(hwnd, &mut class) as usize;
+    if String::from_utf16_lossy(&class[..n]) != "Microsoft.UI.Content.DesktopChildSiteBridge" {
+        return;
+    }
+    // The endpoint appears around the time the XAML host window does; try at
+    // once, then a few more times until a new thread is being watched.
+    std::thread::spawn(|| {
+        guard("self attach", (), || unsafe {
+            let before = watched_threads();
+            for wait in [0u64, 30, 60, 120, 250, 500, 1000] {
+                std::thread::sleep(std::time::Duration::from_millis(wait));
+                attach_endpoints();
+                std::thread::sleep(std::time::Duration::from_millis(20));
+                if watched_threads() > before {
+                    return;
+                }
+            }
+        });
+    });
+}
+
+fn start_self_attach() {
+    std::thread::spawn(|| {
+        guard("self attach thread", (), || unsafe {
+            let hook = SetWinEventHook(EVENT_OBJECT_CREATE, EVENT_OBJECT_CREATE, None, Some(on_window_created), std::process::id(), 0, WINEVENT_OUTOFCONTEXT);
+            if hook.is_invalid() {
+                log("can't watch for new windows");
+                return;
+            }
+            let mut msg = MSG::default();
+            while GetMessageW(&mut msg, None, 0, 0).as_bool() {
+                DispatchMessageW(&msg);
+            }
+        });
+    });
+}
+
 fn start_state_thread() {
     static ONCE: Once = Once::new();
     ONCE.call_once(|| {
@@ -210,9 +294,19 @@ fn ancestry(handle: InstanceHandle, depth: usize) -> Vec<(String, String)> {
     out
 }
 
-unsafe fn apply_element(vts: &IVisualTreeService2, diag: &IXamlDiagnostics, handle: InstanceHandle) {
+/// Rules (by index) that failed on an element because it wasn't fully built
+/// yet, and how many times they've been retried.
+static PENDING: Mutex<Option<HashMap<InstanceHandle, (Vec<usize>, u32)>>> = Mutex::new(None);
+const RETRY_TIMER: usize = 3;
+const MAX_RETRIES: u32 = 50; // 100 ms apart
+
+/// Applies the matching rules to an element, or only rules `only` (a retry).
+unsafe fn apply_element(vts: &IVisualTreeService2, diag: &IXamlDiagnostics, handle: InstanceHandle, only: Option<&[usize]>) {
     let rules = current_rules();
-    if rules.is_empty() || map(&mut APPLIED.lock().unwrap()).contains_key(&handle) {
+    if rules.is_empty() {
+        return;
+    }
+    if only.is_none() && (map(&mut APPLIED.lock().unwrap()).contains_key(&handle) || map(&mut PENDING.lock().unwrap()).contains_key(&handle)) {
         return;
     }
     let depth = rules.iter().map(|r| r.selector.depth()).max().unwrap_or(1);
@@ -220,16 +314,62 @@ unsafe fn apply_element(vts: &IVisualTreeService2, diag: &IXamlDiagnostics, hand
     let Some((ty, name)) = owned.first().cloned() else { return };
     let chain: Vec<rules::Ident> = owned.iter().map(|(t, n)| (t.as_str(), n.as_str())).collect();
     let mut changes = Vec::new();
-    for rule in rules.iter().filter(|r| r.selector.matches(&chain)) {
+    let mut retry = Vec::new();
+    for (index, rule) in rules.iter().enumerate() {
+        if only.is_some_and(|o| !o.contains(&index)) || !rule.selector.matches(&chain) {
+            continue;
+        }
         if let rules::Action::Set { property, value_type, value } = &rule.action {
             match ops::resolve(vts, handle, property).and_then(|(h, p)| ops::set(vts, diag, h, p, value_type, value)) {
                 Ok(change) => changes.push(change),
+                // Freshly created elements may not have the property (or the
+                // collection item) yet: try again shortly.
+                Err(e) if e.ends_with("not found") || e.ends_with("is not an object") => retry.push(index),
                 Err(e) => log(&format!("rules.txt:{}: {ty}#{name} {property}: {e}", rule.line)),
             }
         }
     }
     if !changes.is_empty() {
-        map(&mut APPLIED.lock().unwrap()).insert(handle, changes);
+        map(&mut APPLIED.lock().unwrap()).entry(handle).or_default().extend(changes);
+    }
+    let mut pending = PENDING.lock().unwrap();
+    let pending = map(&mut pending);
+    if retry.is_empty() {
+        pending.remove(&handle);
+        return;
+    }
+    let tries = pending.get(&handle).map(|(_, t)| t + 1).unwrap_or(0);
+    if tries >= MAX_RETRIES {
+        pending.remove(&handle);
+        for index in retry {
+            log(&format!("rules.txt:{}: {ty}#{name}: gave up (property never appeared)", rules[index].line));
+        }
+        return;
+    }
+    pending.insert(handle, (retry, tries));
+    if let Some((hwnd, _, _)) = map(&mut THREADS.lock().unwrap()).get(&GetCurrentThreadId()) {
+        SetTimer(HWND(*hwnd as *mut c_void), RETRY_TIMER, 100, None);
+    }
+}
+
+/// Retries this thread's pending rules; stops the timer when none are left.
+unsafe fn retry_pending(hwnd: HWND, vts: &IVisualTreeService2, diag: &IXamlDiagnostics) {
+    let tid = GetCurrentThreadId();
+    let due: Vec<(InstanceHandle, Vec<usize>)> = {
+        let mut elements = ELEMENTS.lock().unwrap();
+        let elements = map(&mut elements);
+        map(&mut PENDING.lock().unwrap())
+            .iter()
+            .filter(|(h, _)| elements.get(h).is_some_and(|e| e.thread == tid))
+            .map(|(h, (rules, _))| (*h, rules.clone()))
+            .collect()
+    };
+    if due.is_empty() || !ACTIVE.load(Ordering::Acquire) {
+        let _ = KillTimer(hwnd, RETRY_TIMER);
+        return;
+    }
+    for (h, rules) in due {
+        apply_element(vts, diag, h, Some(&rules));
     }
 }
 
@@ -253,6 +393,13 @@ unsafe fn sync_thread(vts: &IVisualTreeService2, diag: &IXamlDiagnostics, redo: 
         .collect();
     let active = ACTIVE.load(Ordering::Acquire);
     if redo || !active {
+        {
+            let mut pending = PENDING.lock().unwrap();
+            let pending = map(&mut pending);
+            for h in &mine {
+                pending.remove(h);
+            }
+        }
         for &h in &mine {
             let changes = map(&mut APPLIED.lock().unwrap()).remove(&h);
             if let Some(changes) = changes {
@@ -262,7 +409,7 @@ unsafe fn sync_thread(vts: &IVisualTreeService2, diag: &IXamlDiagnostics, redo: 
     }
     if active {
         for h in mine {
-            apply_element(vts, diag, h);
+            apply_element(vts, diag, h, None);
         }
     }
 }
@@ -455,7 +602,10 @@ unsafe fn control_rects(diag: &IXamlDiagnostics) -> Vec<(f32, f32, f32, f32)> {
     };
     let rects: Vec<_> = controls.into_iter().filter_map(|h| element_rect(diag, h).map(|r| (h, r))).collect();
     let rects: Vec<_> = rects.into_iter().map(|(_, r)| r).collect();
-    map(&mut CONTROL_RECTS.lock().unwrap()).insert(tid, (std::time::Instant::now(), rects.clone()));
+    let previous = map(&mut CONTROL_RECTS.lock().unwrap()).insert(tid, (std::time::Instant::now(), rects.clone()));
+    if previous.map(|(_, r)| r.len()) != Some(rects.len()) {
+        log(&format!("{} clickable controls in the header", rects.len()));
+    }
     rects
 }
 
@@ -477,6 +627,13 @@ unsafe fn control_at(scaffold: HWND, x: i32, y: i32) -> bool {
 }
 
 unsafe extern "system" fn scaffold_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM, id: usize, _: usize) -> LRESULT {
+    if (msg == WM_NCLBUTTONDOWN || msg == WM_LBUTTONDOWN) && ACTIVE.load(Ordering::Acquire) {
+        // The drag window took a click: fine over a gap, a bug over a button.
+        let (x, y) = ((lparam.0 & 0xFFFF) as i16 as i32, ((lparam.0 >> 16) & 0xFFFF) as i16 as i32);
+        let hit = if msg == WM_NCLBUTTONDOWN { wparam.0 as i32 } else { -100 };
+        let over = guard("click diag", false, || control_at(hwnd, x, y));
+        log(&format!("drag window got click at {x},{y} hit={hit} over_control={over}"));
+    }
     if msg == WM_NCHITTEST && ACTIVE.load(Ordering::Acquire) {
         // Only the drag area is changed; caption buttons and borders keep Explorer's answer.
         let answer = DefSubclassProc(hwnd, msg, wparam, lparam);
@@ -494,6 +651,22 @@ unsafe extern "system" fn scaffold_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lp
 }
 
 unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    if msg == WM_TIMER && wparam.0 == RETRY_TIMER {
+        guard("retry timer", (), || {
+            let entry = map(&mut THREADS.lock().unwrap()).get(&GetCurrentThreadId()).map(|(_, v, d)| (*v, *d));
+            match entry {
+                Some((v, d)) => {
+                    let vts = std::mem::ManuallyDrop::new(IVisualTreeService2::from_raw(v as *mut c_void));
+                    let diag = std::mem::ManuallyDrop::new(IXamlDiagnostics::from_raw(d as *mut c_void));
+                    retry_pending(hwnd, &vts, &diag);
+                }
+                None => {
+                    let _ = KillTimer(hwnd, RETRY_TIMER);
+                }
+            }
+        });
+        return LRESULT(0);
+    }
     if msg == WM_TIMER && wparam.0 == SCAFFOLD_TIMER {
         guard("scaffold timer", (), || subclass_thread_scaffolds());
         return LRESULT(0);
@@ -595,10 +768,11 @@ impl IVisualTreeServiceCallback_Impl for Watcher_Impl {
                 let thread = GetCurrentThreadId();
                 map(&mut ELEMENTS.lock().unwrap()).insert(element.Handle, ElementInfo { ty, name, parent: relation.Parent, thread });
                 if ACTIVE.load(Ordering::Acquire) {
-                    apply_element(&self.vts, &self.diag, element.Handle);
+                    apply_element(&self.vts, &self.diag, element.Handle, None);
                 }
             } else {
                 map(&mut ELEMENTS.lock().unwrap()).remove(&element.Handle);
+                map(&mut PENDING.lock().unwrap()).remove(&element.Handle);
                 let gone = map(&mut APPLIED.lock().unwrap()).remove(&element.Handle);
                 if let Some(changes) = gone {
                     ops::forget(changes);
@@ -663,6 +837,7 @@ fn start_watching(site: &IUnknown) -> Result<()> {
         }
     }
 
+    let _ = INIT.set(init.clone());
     let had_hook = height::is_installed();
     height::install(&init);
     static FIRST: Once = Once::new();
@@ -671,6 +846,7 @@ fn start_watching(site: &IUnknown) -> Result<()> {
         first = true;
         refresh_state();
         start_state_thread();
+        start_self_attach();
     });
     if !first && !had_hook && height::is_installed() {
         // The hook arrived with a later injection: switch on where it was blocked.

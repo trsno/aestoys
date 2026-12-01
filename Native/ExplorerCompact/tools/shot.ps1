@@ -1,5 +1,5 @@
 # Captures a window of the given process with PrintWindow (per-monitor DPI aware).
-param([int]$ProcessId, [string]$Out, [int]$Height = 0)
+param([int]$ProcessId, [string]$Out, [int]$Height = 0, [string]$Title = '')
 Add-Type -AssemblyName System.Drawing
 Add-Type @'
 using System; using System.Runtime.InteropServices;
@@ -12,6 +12,10 @@ public static class W {
 '@
 [W]::SetThreadDpiAwarenessContext([IntPtr]-4) | Out-Null
 $h = (Get-Process -Id $ProcessId).MainWindowHandle
+if ($Title) {
+    Add-Type -Name FW -Namespace Shot -MemberDefinition '[DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern IntPtr FindWindow(string c, string w);'
+    $h = [Shot.FW]::FindWindow('CabinetWClass', $Title)
+}
 $r = New-Object W+RECT; [W]::GetWindowRect($h, [ref]$r) | Out-Null
 $w = $r.R - $r.L; $ht = $r.B - $r.T
 $bmp = New-Object Drawing.Bitmap $w, $ht
