@@ -49,10 +49,10 @@ public partial class AltTabPage : Page
 
     private static CoverflowSettings C => App.Settings.Coverflow;
 
-    private void Changed()
+    private void Changed(bool soon = false)
     {
         if (_loading) return;
-        App.Settings.Save();
+        if (soon) DeferredSave.Request(apply: false); else App.Settings.Save();
         foreach (var (row, visible) in _conditional) row.Visibility = visible() ? Visibility.Visible : Visibility.Collapsed;
     }
 
@@ -185,7 +185,7 @@ public partial class AltTabPage : Page
             IsSnapToTickEnabled = true, Value = Math.Clamp(value, min, max), Width = 220, VerticalAlignment = VerticalAlignment.Center,
         };
         valueText.Text = s.Value.ToString(format);
-        s.ValueChanged += (_, e) => { valueText.Text = e.NewValue.ToString(format); set(e.NewValue); Changed(); };
+        s.ValueChanged += (_, e) => { valueText.Text = e.NewValue.ToString(format); set(e.NewValue); Changed(soon: true); };
         panel.Children.Add(valueText);
         panel.Children.Add(s);
         return Row(p, label, description, panel);

@@ -107,7 +107,12 @@ public sealed class AppSettings
             if (File.Exists(FilePath))
                 return JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(FilePath), Json) ?? new AppSettings();
         }
-        catch { /* corrupt file: fall back to defaults */ }
+        catch (Exception e)
+        {
+            // Corrupt file: fall back to defaults, but keep it, since the next save would overwrite it.
+            try { File.Copy(FilePath, FilePath + ".corrupt", overwrite: true); } catch { }
+            App.Log($"settings: couldn't read {FilePath} ({e.Message}); using defaults, copy kept as .corrupt");
+        }
         return new AppSettings();
     }
 
@@ -116,8 +121,11 @@ public sealed class AppSettings
         try
         {
             Directory.CreateDirectory(Dir);
-            File.WriteAllText(FilePath, JsonSerializer.Serialize(this, Json));
+            // Write a new file and swap it in, so a crash or power cut mid-write can't leave half a file.
+            string tmp = FilePath + ".tmp";
+            File.WriteAllText(tmp, JsonSerializer.Serialize(this, Json));
+            File.Move(tmp, FilePath, overwrite: true);
         }
-        catch { }
+        catch (Exception e) { App.Log("settings: save failed: " + e.Message); }
     }
 }

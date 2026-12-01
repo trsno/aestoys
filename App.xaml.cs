@@ -47,6 +47,8 @@ public partial class App : Application
     private MainWindow? _main;
 
     internal static AppSettings Settings { get; private set; } = new();
+    /// <summary>Settings changed outside the settings window (the tray menu): open pages re-read them.</summary>
+    internal static event Action? SettingsChangedElsewhere;
     internal static AltTabController? AltTab { get; private set; }
     internal static KeyboardHook? Hook { get; private set; }
     /// <summary>Settings page to open first (--page alttab|desktops|general).</summary>
@@ -254,7 +256,7 @@ public partial class App : Application
         menu.Opening += (_, _) => FillAwakeMenu(awake);
         FillAwakeMenu(awake);
         var eyes = new Forms.ToolStripMenuItem("Eye rest reminders") { CheckOnClick = true, Name = Toggle }.Icon(Interop.TrayMenuStyle.Eye);
-        eyes.Click += (_, _) => { Settings.Tools.EyeRest.Enabled = eyes.Checked; Settings.Save(); ApplyFeatureSettings(); };
+        eyes.Click += (_, _) => { Settings.Tools.EyeRest.Enabled = eyes.Checked; Settings.Save(); ApplyFeatureSettings(); SettingsChangedElsewhere?.Invoke(); };
         menu.Items.Add(eyes);
         menu.Opening += (_, _) =>
         {
@@ -366,7 +368,7 @@ public partial class App : Application
         void Item(string text, Func<bool> isOn, Action act)
         {
             var i = new Forms.ToolStripMenuItem(text) { Name = Toggle };
-            i.Click += (_, _) => { s.Enabled = true; act(); _awakeTimedChoice = s.Mode == AwakeMode.Timed ? text : null; Refresh(); };
+            i.Click += (_, _) => { s.Enabled = true; act(); _awakeTimedChoice = s.Mode == AwakeMode.Timed ? text : null; Refresh(); SettingsChangedElsewhere?.Invoke(); };
             modes.Add((i, isOn));
             root.DropDownItems.Add(i);
         }
@@ -390,7 +392,7 @@ public partial class App : Application
         {
             ApplicationThemeManager.ApplySystemTheme();
             _main = new MainWindow();
-            _main.Closed += (_, _) => _main = null;
+            _main.Closed += (_, _) => { _main = null; Pages.DeferredSave.Flush(); };
         }
         _main.Show();
         if (_main.WindowState == WindowState.Minimized) _main.WindowState = WindowState.Normal;
@@ -450,12 +452,7 @@ public partial class App : Application
 
     internal static void Log(string message)
     {
-        try
-        {
-            System.IO.Directory.CreateDirectory(AppSettings.Dir);
-            System.IO.File.AppendAllText(System.IO.Path.Combine(AppSettings.Dir, "error.log"), $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss}] {message}{Environment.NewLine}");
-        }
-        catch { }
+        Services.LogFile.Append("error.log", $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss}] {message}{Environment.NewLine}");
     }
 
     /// <summary>Starts an elevated copy and shuts this one down. Returns false if UAC was declined.</summary>
@@ -488,15 +485,14 @@ public partial class App : Application
     internal void ExitApp()
     {
         Quitting.Set();
-        Log("exit: start");
         DisposeFeatures();
         if (_tray is not null) { _tray.Visible = false; _tray.Dispose(); }
-        Log("exit: features and tray disposed, shutting down");
         Shutdown();
     }
 
     private static void DisposeFeatures()
     {
+        Pages.DeferredSave.Flush();   // a slider moved or text typed just before exiting
         static void Step(string what, Action dispose)
         {
             long t = System.Diagnostics.Stopwatch.GetTimestamp();
@@ -529,7 +525,5 @@ public partial class App : Application
         DisposeFeatures();
         _tray?.Dispose();
         base.OnExit(e);
-        if (_mutex is not null) Log("exit: OnExit done");
-        AppDomain.CurrentDomain.ProcessExit += (_, _) => { if (_mutex is not null) Log("exit: process exit"); };
     }
 }

@@ -54,9 +54,16 @@ public static class Startup
     /// <summary>Applies the startup registration. Returns false if it could not be completed (e.g. UAC declined).</summary>
     public static bool Apply(bool enabled, bool admin, bool hadTask)
     {
-        SetRunKey(enabled && !admin);
-        if (enabled && admin) return CreateTask();
-        if (hadTask) return DeleteTask();
+        // Change the Run key only once the task change worked: if UAC is declined, startup stays as it
+        // was instead of ending up with neither (or both) registered.
+        if (enabled && admin)
+        {
+            if (!CreateTask()) return false;
+            SetRunKey(false);
+            return true;
+        }
+        if (hadTask && !DeleteTask()) return false;
+        SetRunKey(enabled);
         return true;
     }
 
@@ -103,8 +110,7 @@ public static class Startup
         try
         {
             using var p = Process.Start(psi)!;
-            p.WaitForExit(15000);
-            return p.ExitCode == 0;
+            return p.WaitForExit(15000) && p.ExitCode == 0;
         }
         catch (Win32Exception) { return false; }
     }

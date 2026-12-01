@@ -120,7 +120,7 @@
                             <ColumnDefinition Width="Auto" />
                             <ColumnDefinition Width="Auto" />
                         </Grid.ColumnDefinitions>
-                        <ui:TextBox x:Name="FolderBox" LostFocus="OnFolderChanged" />
+                        <ui:TextBox x:Name="FolderBox" TextChanged="OnFolderChanged" />
                         <ui:Button Grid.Column="1" Content="Browse" Margin="8,0,0,0" Click="OnBrowse" />
                         <ui:Button Grid.Column="2" Content="Open" Margin="8,0,0,0" Click="OnOpenFolder" />
                     </Grid>

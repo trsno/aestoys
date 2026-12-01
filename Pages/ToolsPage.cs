@@ -18,6 +18,8 @@ public sealed class ToolsPage : Page
 {
     private readonly StackPanel _root = new() { Margin = new Thickness(32, 24, 32, 32), MaxWidth = 900 };
     private bool _loading = true;
+    /// <summary>Re-reads each switch and choice from the settings (the tray menu changes some too).</summary>
+    private readonly List<Action> _sync = new();
 
     private static AppSettings Settings => App.Settings;
     private static ToolsSettings T => App.Settings.Tools;
@@ -200,7 +202,16 @@ public sealed class ToolsPage : Page
                 body.Children.Add(Action("See what it looks like", "Test", () => App.Notify(Features.Tools.EyeRest.Title, Features.Tools.EyeRest.Message)));
                 body.Children.Add(Note("Nothing is shown while the PC is locked; unlocking starts the countdown again."));
             });
-        Loaded += (_, _) => _loading = false;
+        // Shown again, or changed from the tray menu while shown: show the current values.
+        Loaded += (_, _) => { Sync(); App.SettingsChangedElsewhere += Sync; };
+        Unloaded += (_, _) => App.SettingsChangedElsewhere -= Sync;
+    }
+
+    private void Sync()
+    {
+        _loading = true;
+        foreach (var s in _sync) s();
+        _loading = false;
     }
 
     // ------------------------------------------------------------------ building blocks
@@ -259,6 +270,7 @@ public sealed class ToolsPage : Page
         var toggle = new ToggleSwitch { IsChecked = get(), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, fill is null ? 30 : 12, 0) };   // rows without an arrow keep their switch in line
         toggle.Checked += (_, _) => Changed(() => set(true));
         toggle.Unchecked += (_, _) => Changed(() => set(false));
+        _sync.Add(() => toggle.IsChecked = get());
         var bar = new Border { Width = 1, Height = 28, Margin = new Thickness(0, 0, 16, 0), VerticalAlignment = VerticalAlignment.Center };
         bar.SetResourceReference(Border.BackgroundProperty, "DividerStrokeColorDefaultBrush");
         var right = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
@@ -286,6 +298,14 @@ public sealed class ToolsPage : Page
         App.ApplyFeatureSettings();
     }
 
+    /// <summary>For sliders and typing: applies the value now, saves once the changes stop.</summary>
+    private void ChangedSoon(Action apply, int delayMs = 300)
+    {
+        if (_loading) return;
+        apply();
+        DeferredSave.Request(apply: true, delayMs);
+    }
+
     private static Grid Row(string label, UIElement control)
     {
         var g = new Grid { Margin = new Thickness(0, 4, 0, 4), MinHeight = 36 };
@@ -304,6 +324,7 @@ public sealed class ToolsPage : Page
         var s = new ToggleSwitch { IsChecked = get(), VerticalAlignment = VerticalAlignment.Center };
         s.Checked += (_, _) => Changed(() => set(true));
         s.Unchecked += (_, _) => Changed(() => set(false));
+        _sync.Add(() => s.IsChecked = get());
         return Row(label, s);
     }
 
@@ -312,7 +333,7 @@ public sealed class ToolsPage : Page
         var value = new TextBlock { Width = 48, TextAlignment = TextAlignment.Right, VerticalAlignment = VerticalAlignment.Center, Text = $"{get()} {unit}" };
         value.SetResourceReference(TextBlock.ForegroundProperty, "TextFillColorSecondaryBrush");
         var s = new System.Windows.Controls.Slider { Minimum = min, Maximum = max, Value = get(), Width = 220, IsSnapToTickEnabled = true, TickFrequency = 1, VerticalAlignment = VerticalAlignment.Center };
-        s.ValueChanged += (_, e) => { value.Text = $"{(int)e.NewValue} {unit}"; Changed(() => set((int)e.NewValue)); };
+        s.ValueChanged += (_, e) => { value.Text = $"{(int)e.NewValue} {unit}"; ChangedSoon(() => set((int)e.NewValue)); };
         var p = new StackPanel { Orientation = Orientation.Horizontal };
         p.Children.Add(s);
         p.Children.Add(value);
@@ -325,13 +346,14 @@ public sealed class ToolsPage : Page
         foreach (var o in options) c.Items.Add(o);
         c.SelectedIndex = Math.Clamp(get(), 0, options.Count - 1);
         c.SelectionChanged += (_, _) => { if (c.SelectedIndex >= 0) Changed(() => set(c.SelectedIndex)); };
+        _sync.Add(() => c.SelectedIndex = Math.Clamp(get(), 0, options.Count - 1));
         return Row(label, c);
     }
 
     private UIElement Text(string label, double width, Func<string> get, Action<string> set)
     {
         var t = new System.Windows.Controls.TextBox { Width = width, Text = get(), VerticalAlignment = VerticalAlignment.Center };
-        t.LostFocus += (_, _) => { if (t.Text != get()) Changed(() => set(t.Text)); };
+        t.TextChanged += (_, _) => { if (t.Text != get()) ChangedSoon(() => set(t.Text), 800); };
         return Row(label, t);
     }
 

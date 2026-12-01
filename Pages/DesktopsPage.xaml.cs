@@ -73,15 +73,14 @@ public partial class DesktopsPage : Page
         s.LeaveDelayMs = (int)LeaveSlider.Value;
         HoverText.Text = $"{s.HoverDelayMs} ms";
         LeaveText.Text = $"{s.LeaveDelayMs} ms";
-        App.Settings.Save();
+        DeferredSave.Request(apply: false);
     }
 
     private void OnFolderChanged(object sender, RoutedEventArgs e)
     {
-        if (_loading || FolderBox.Text == App.Settings.Launcher.Folder) return;
+        if (_loading || FolderBox.Text.Trim() == App.Settings.Launcher.Folder) return;
         App.Settings.Launcher.Folder = FolderBox.Text.Trim();
-        App.Settings.Save();
-        App.ApplyFeatureSettings();
+        DeferredSave.Request(apply: true, 800);   // as you type: apply once typing stops
     }
 
     private void OnBrowse(object sender, RoutedEventArgs e)

@@ -256,7 +256,7 @@ internal sealed class ClipboardStore : IDisposable
                 while (r.Read()) ids.Add(r.GetInt64(0));
             }
             if (ids.Count == 0) return;
-            long before = 0, after = 0;
+            long before = 0, after = 0; int packedCount = 0;
             var sw = System.Diagnostics.Stopwatch.StartNew();
             foreach (long id in ids)
             {
@@ -272,7 +272,8 @@ internal sealed class ClipboardStore : IDisposable
                 }
                 byte[] packed = Pack(new ClipFormat(name, raw));   // outside the lock: this is the slow part
                 before += raw.Length; after += packed.Length;
-                if (ReferenceEquals(packed, raw)) continue;
+                if (ReferenceEquals(packed, raw)) continue;   // doesn't compress: kept as is (and checked again next start, 0.3 s)
+                packedCount++;
                 lock (_lock)
                 {
                     using var u = _db.CreateCommand();
@@ -283,8 +284,9 @@ internal sealed class ClipboardStore : IDisposable
                     u.ExecuteNonQuery();
                 }
             }
+            if (packedCount == 0) return;
             lock (_lock) Exec("PRAGMA wal_checkpoint(TRUNCATE);");
-            App.Log($"clipboard: compressed {ids.Count} stored bitmaps, {before >> 20} MB -> {after >> 20} MB in {sw.Elapsed.TotalSeconds:0.0} s");
+            App.Log($"clipboard: compressed {packedCount} of {ids.Count} stored bitmaps, {before >> 20} MB -> {after >> 20} MB in {sw.Elapsed.TotalSeconds:0.0} s");
         }
         catch (Exception e) { App.Log("clipboard: compressing stored bitmaps: " + e.Message); }
     });

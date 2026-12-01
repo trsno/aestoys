@@ -37,8 +37,7 @@ internal static class Perf
         {
             var sb = new StringBuilder();
             while (Pending.TryDequeue(out var line)) sb.AppendLine(line);
-            try { File.AppendAllText(Path.Combine(AppSettings.Dir, "perf.log"), sb.ToString()); }
-            catch { }
+            LogFile.Append("perf.log", sb.ToString());
         }
     }
 }
