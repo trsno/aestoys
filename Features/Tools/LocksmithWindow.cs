@@ -22,8 +22,11 @@ namespace Aestoys.Features.Tools;
 /// </summary>
 internal sealed class LocksmithWindow : FluentWindow
 {
-    private const string MutexName = @"Local\aestoys.locksmith";
-    private static string PipeName => $"aestoys.locksmith.{Process.GetCurrentProcess().SessionId}";
+    // An elevated window ("Restart as administrator") gets its own names: its mutex and pipe can't be
+    // opened by a normal launch (access denied), which then hung on with no window.
+    private static readonly string Level = Services.Elevation.IsElevated ? ".admin" : "";
+    private static readonly string MutexName = @"Local\aestoys.locksmith" + Level;
+    private static string PipeName => $"aestoys.locksmith.{Process.GetCurrentProcess().SessionId}{Level}";
 
     private static Mutex? _mutex;
     private readonly List<string> _paths = new();
@@ -36,9 +39,17 @@ internal sealed class LocksmithWindow : FluentWindow
     /// <summary>Entry point for "--locksmith path…". Returns false if another window took the paths.</summary>
     public static bool Run(IEnumerable<string> paths, out Mutex? mutex)
     {
-        mutex = _mutex = new Mutex(false, MutexName, out _);
         bool first;
-        try { first = mutex.WaitOne(0); } catch (AbandonedMutexException) { first = true; }
+        try
+        {
+            mutex = _mutex = new Mutex(false, MutexName, out _);
+            try { first = mutex.WaitOne(0); } catch (AbandonedMutexException) { first = true; }
+        }
+        catch (Exception e) when (e is UnauthorizedAccessException or WaitHandleCannotBeOpenedException)
+        {
+            mutex = _mutex = null;   // can't share a window: open one of our own rather than none
+            first = true;
+        }
         if (!first)
         {
             // Hand the paths to the window that is already open (retry briefly while it starts).
