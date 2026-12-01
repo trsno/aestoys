@@ -43,8 +43,7 @@ Ported from the old `VirtualDesktopLoop.ahk` script. Each part can be turned off
 Jumping straight to a desktop, moving windows and pinning use [VirtualDesktopAccessor.dll](https://github.com/Ciantic/VirtualDesktopAccessor) (MIT), which ships next to `aestoys.exe` (see `ThirdParty/`). It relies on undocumented Windows internals, so aestoys checks it against the registry before every jump. Without the DLL, wrapping falls back to stepping through the desktops behind a still snapshot of the screen.
 
 ### Context menu
-File Explorer's right-click menu through [Nilesoft Shell](https://github.com/moudey/Shell) (MIT), built from source in `Native/NilesoftShell` with a few fixes (see `PATCHES.md` there). In **Utilities > Context menu**, each built-in item can be shown always, only with Shift held, or never; renames, submenus and the theme stay in `%AppData%estoys
-ilesoft\shell.nss`. It is registered for the current user only, so no administrator rights are needed.
+File Explorer's right-click menu through [Nilesoft Shell](https://github.com/moudey/Shell) (MIT), built from source in `Native/NilesoftShell` with a few fixes (see `PATCHES.md` there). In **Utilities > Context menu**, each built-in item can be shown always, only with Shift held, or never; renames, submenus and the theme stay in `%AppData%\aestoys\nilesoft\shell.nss`. It is registered for the current user only, so no administrator rights are needed.
 
 ### General
 - **Run on startup**: uses the HKCU Run key, or a scheduled task with highest privileges when administrator mode is on.
