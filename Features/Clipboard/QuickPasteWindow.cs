@@ -343,9 +343,22 @@ internal sealed class QuickPasteWindow : FluentWindow
         uint thread = _target == IntPtr.Zero ? 0 : Native.GetWindowThreadProcessId(_target, out _);
         if (thread != 0 && GetGUIThreadInfo(thread, ref gti) && gti.hwndCaret != IntPtr.Zero)
         {
-            pt = new Native.POINT { X = gti.rcCaret.Left, Y = gti.rcCaret.Bottom };
+            // ClientToScreen maps the client origin correctly whatever the app's DPI awareness, but
+            // rcCaret is in the app's own units: for an app Windows scales (DPI-unaware, or system-aware
+            // on another monitor) the offset must be scaled too. Measured on the 200% monitor with an
+            // unaware app: unscaled, the caret came out at half its distance from the text box edge.
+            pt = new Native.POINT();
             ClientToScreen(gti.hwndCaret, ref pt);
-            pt.Y += 4;
+            double k = 1;
+            uint appDpi = Win32.GetDpiForWindow(gti.hwndCaret);
+            try
+            {
+                if (appDpi > 0 && GetDpiForMonitor(Native.MonitorFromWindow(gti.hwndCaret, 2), 0, out uint monDpi, out _) == 0)
+                    k = monDpi / (double)appDpi;
+            }
+            catch { }
+            pt.X += (int)Math.Round(gti.rcCaret.Left * k);
+            pt.Y += (int)Math.Round(gti.rcCaret.Bottom * k) + 4;
         }
         else Native.GetCursorPos(out pt);
 
