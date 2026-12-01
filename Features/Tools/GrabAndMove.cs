@@ -21,7 +21,7 @@ namespace Aestoys.Features.Tools;
 internal sealed class GrabAndMove
 {
     [DllImport("user32.dll")] private static extern IntPtr WindowFromPoint(Native.POINT pt);
-    [DllImport("user32.dll")] private static extern bool ShowWindowAsync(IntPtr hwnd, int cmd);
+    [DllImport("user32.dll")] private static extern bool IsHungAppWindow(IntPtr hwnd);
     [DllImport("user32.dll")] private static extern bool GetWindowPlacement(IntPtr hwnd, ref WINDOWPLACEMENT wp);
 
     [StructLayout(LayoutKind.Sequential)]
@@ -49,8 +49,9 @@ internal sealed class GrabAndMove
     private Native.RECT _want;
     private uint _wantFlags;
     private bool _hasWant, _wantRestore;
-    /// <summary>Demo A/B: the old way, an asynchronous SetWindowPos per mouse event.</summary>
-    internal static volatile bool Legacy;
+    private int _moverGen;                 // a new mover thread takes over when this changes
+    private long _applyingSince;           // Stopwatch time the mover entered SetWindowPos (0: idle)
+    private IntPtr _applyingHwnd;          // the window it is moving then
 
     // Per-drag numbers, logged when the drag ends.
     private int _events, _applied;
@@ -65,26 +66,38 @@ internal sealed class GrabAndMove
         _ui = Dispatcher.CurrentDispatcher;
         keyboard.Add(OnKey);
         mouse.Add(OnMouse);
-        new Thread(MoverLoop) { IsBackground = true, Name = "aestoys grab mover", Priority = ThreadPriority.AboveNormal }.Start();
+        StartMover();
     }
 
-    private void MoverLoop()
+    private void StartMover()
+    {
+        int gen = Interlocked.Increment(ref _moverGen);
+        new Thread(() => MoverLoop(gen)) { IsBackground = true, Name = "aestoys grab mover", Priority = ThreadPriority.AboveNormal }.Start();
+    }
+
+    private void MoverLoop(int gen)
     {
         while (_wake.WaitOne())
         {
+            if (gen != _moverGen) { _wake.Set(); return; }   // replaced: hand the signal on
             while (true)
             {
                 IntPtr hwnd; Native.RECT r; uint flags; bool restore;
                 lock (_gate)
                 {
+                    if (gen != _moverGen) return;
                     if (!_hasWant) break;
                     _hasWant = false;
                     hwnd = _wantHwnd; r = _want; flags = _wantFlags; restore = _wantRestore; _wantRestore = false;
                 }
                 long t = Perf.Now;
+                _applyingHwnd = hwnd;
+                Interlocked.Exchange(ref _applyingSince, t);
                 // Un-maximise on this thread too, so it can't land after a move and undo it.
                 if (restore) Native.ShowWindow(hwnd, 1 /* SW_SHOWNORMAL */);   // gives it its normal size; the move only places it
                 Native.SetWindowPos(hwnd, IntPtr.Zero, r.Left, r.Top, r.Width, r.Height, flags);
+                Interlocked.Exchange(ref _applyingSince, 0);
+                if (gen != _moverGen) return;   // it hung and was replaced meanwhile
                 double ms = Perf.Ms(t);
                 if (ms > _worstApply) _worstApply = ms;
                 _applied++;
@@ -93,16 +106,14 @@ internal sealed class GrabAndMove
         }
     }
 
-    /// <summary>Hands the newest position to the mover (or, in the legacy demo mode, moves at once).</summary>
+    /// <summary>Hands the newest position to the mover.</summary>
     private void Want(Native.RECT r, uint flags, bool restore = false)
     {
-        if (Legacy)
-        {
-            if (restore) ShowWindowAsync(_target, 1 /* SW_SHOWNORMAL */);
-            Native.SetWindowPos(_target, IntPtr.Zero, r.Left, r.Top, r.Width, r.Height, flags | SWP_ASYNC);
-            _applied++;
-            return;
-        }
+        // A window that stopped responding mid-move blocks the mover inside SetWindowPos until it
+        // recovers (it then gets the latest position). Dragging another window meanwhile gets a
+        // new mover, so one hung app can't take every later drag down with it.
+        long since = Interlocked.Read(ref _applyingSince);
+        if (since != 0 && _applyingHwnd != _target && Perf.Ms(since) > 250) { Interlocked.Exchange(ref _applyingSince, 0); StartMover(); }
         lock (_gate) { _wantHwnd = _target; _want = r; _wantFlags = flags; _hasWant = true; _wantRestore |= restore; }
         _wake.Set();
     }
@@ -120,8 +131,9 @@ internal sealed class GrabAndMove
     {
         double secs = Math.Max(0.001, (_releasedAt - _dragStart) / (double)System.Diagnostics.Stopwatch.Frequency);
         string line = $"grab: {_events} mouse events ({_events / secs:0}/s), {_applied} moves applied, worst hook {_worstHook:0.00} ms, " +
-                      $"worst move {_worstApply:0.0} ms, settled {Perf.Ms(_releasedAt):0.0} ms after release{(Legacy ? " [legacy]" : "")}";
+                      $"worst move {_worstApply:0.0} ms, settled {Perf.Ms(_releasedAt):0.0} ms after release";
         _releasedAt = 0;
+        if (!FrameStats.Wanted) return;
         bool was = Perf.Enabled;
         Perf.Enabled = true; Perf.Log(line); Perf.Enabled = was;
     }
@@ -190,7 +202,7 @@ internal sealed class GrabAndMove
     {
         if (App.AltTab?.IsActive == true) return false;
         IntPtr hwnd = Win32.GetAncestor(WindowFromPoint(pt), 2 /* GA_ROOT */);
-        if (hwnd == IntPtr.Zero) return false;
+        if (hwnd == IntPtr.Zero || IsHungAppWindow(hwnd)) return false;
         if (Win32.ClassName(hwnd) is "Progman" or "WorkerW" or "Shell_TrayWnd" or "Shell_SecondaryTrayWnd" or "Windows.UI.Core.CoreWindow") return false;
         Native.GetWindowThreadProcessId(hwnd, out uint pid);
         if (pid == (uint)Environment.ProcessId) return false;
@@ -262,7 +274,7 @@ internal sealed class GrabAndMove
     /// <summary>
     /// Demo: drags the window whose title contains <paramref name="title"/> along a loop for 2 s,
     /// calling the real move path at <paramref name="hz"/> events a second (no input is injected),
-    /// alternating the old way and the new, and logs each.
+    /// once per entry in <paramref name="modes"/>, and logs each.
     /// </summary>
     internal void Demo(string title, int hz, bool[] modes, bool resize = false)
     {
@@ -276,9 +288,8 @@ internal sealed class GrabAndMove
         if (found == IntPtr.Zero) { Perf.Enabled = true; Perf.Log($"grab demo: no window titled *{title}*"); Perf.Enabled = false; return; }
         new Thread(() =>
         {
-            foreach (bool legacy in modes)
+            foreach (var _ in modes)
             {
-                Legacy = legacy;
                 Native.GetWindowRect(found, out var start);
                 _target = found; _startRect = start; _wasMaximized = Win32.IsZoomed(found);
                 _press = new Native.POINT { X = start.Left + 100, Y = start.Top + 20 };
@@ -299,15 +310,7 @@ internal sealed class GrabAndMove
                     if (ms > _worstHook) _worstHook = ms;
                     _events++;
                 }
-                if (legacy)
-                {
-                    // The loop ends where it began: wait for the window to get back there.
-                    _releasedAt = Perf.Now; _mode = Mode.None;
-                    long deadline = Perf.Now + System.Diagnostics.Stopwatch.Frequency * 5;
-                    while (Perf.Now < deadline) { Native.GetWindowRect(found, out var now); if (now.Left == start.Left && now.Top == start.Top) break; Thread.Sleep(1); }
-                    LogDrag();
-                }
-                else EndDrag();
+                EndDrag();
                 Thread.Sleep(1500);
                 if (resize)
                 {
@@ -326,7 +329,6 @@ internal sealed class GrabAndMove
                     Perf.Enabled = was;
                 }
             }
-            Legacy = false;
             Perf.Enabled = false;
         }) { IsBackground = true, Name = "grab demo" }.Start();
     }

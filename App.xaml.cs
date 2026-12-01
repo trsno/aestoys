@@ -137,6 +137,19 @@ public partial class App : Application
             return;
         }
 
+        // Answers "are you alive?" from a copy that is starting. It runs on its own thread, from now
+        // on: a busy UI thread or a copy still loading its features is alive. One that is shutting
+        // down (or stuck doing so) doesn't answer, so the new one starts instead of handing over.
+        {
+            var ping = new EventWaitHandle(false, EventResetMode.AutoReset, PingEventName);
+            var pong = new EventWaitHandle(false, EventResetMode.AutoReset, PongEventName);
+            new Thread(() =>
+            {
+                var handles = new WaitHandle[] { Quitting, ping };
+                while (WaitHandle.WaitAny(handles) == 1) pong.Set();
+            }) { IsBackground = true, Name = "listen ping" }.Start();
+        }
+
         base.OnStartup(e);
         DispatcherUnhandledException += (_, ex) => { Log(ex.Exception.ToString()); ex.Handled = true; };
         Settings = AppSettings.Load();
@@ -218,12 +231,6 @@ public partial class App : Application
             bool[] modes = parts.Length > 2 ? parts[2].Split(',').Select(m => m == "old").ToArray() : [true, false, true, false];
             Grab?.Demo(parts[0].Length > 0 ? parts[0] : "WINDOW 1", parts.Length > 1 && int.TryParse(parts[1], out int hz) ? hz : 1000, modes, parts.Length > 3 && parts[3] == "resize");
         });
-        // Answers "are you alive?" from a copy that is starting, from the UI thread: a copy that is
-        // shutting down (or stuck doing so) doesn't answer, so the new one starts instead of
-        // handing over to it.
-        var pong = new EventWaitHandle(false, EventResetMode.AutoReset, PongEventName);
-        Listen(PingEventName, () => pong.Set());
-
         CreateTray();
 
         int page = Array.FindIndex(e.Args, a => a.Equals("--page", StringComparison.OrdinalIgnoreCase));
@@ -462,8 +469,7 @@ public partial class App : Application
     }
 
     /// <summary>
-    /// Whether a working copy holds the single-instance mutex: it must answer a ping from its UI
-    /// thread. A copy that is exiting, or stuck in the kernel after exiting (it can't be killed and
+    /// Whether a working copy holds the single-instance mutex: it must answer a ping. A copy that is exiting, or stuck in the kernel after exiting (it can't be killed and
     /// keeps the mutex until a reboot), doesn't answer.
     /// </summary>
     private static bool OtherInstanceAlive()

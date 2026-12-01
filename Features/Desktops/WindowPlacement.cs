@@ -103,7 +103,8 @@ internal sealed class WindowPlacement : IDisposable
         int nx = work.Left + (work.Width - fr.Width) / 2 - (fr.Left - wr.Left);
         int ny = work.Top + (work.Height - fr.Height) / 2 - (fr.Top - wr.Top);
         if (nx != wr.Left || ny != wr.Top)
-            Native.SetWindowPos(hwnd, IntPtr.Zero, nx, ny, 0, 0, Native.SWP_NOSIZE | Native.SWP_NOZORDER | Native.SWP_NOACTIVATE);
+            // Asynchronous: an app busy right after showing its window mustn't stall aestoys's UI thread.
+            Native.SetWindowPos(hwnd, IntPtr.Zero, nx, ny, 0, 0, Native.SWP_NOSIZE | Native.SWP_NOZORDER | Native.SWP_NOACTIVATE | 0x4000 /* SWP_ASYNCWINDOWPOS */);
     }
 
     private void Unhook()
