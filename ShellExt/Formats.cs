@@ -161,7 +161,9 @@ internal static class Stl
         // ASCII STL starts with "solid"; anything else is binary. (Some binary files start with
         // "solid" too, so an exact size match still counts as binary.) A file cut short by the read
         // limit keeps the triangles that are there, instead of being parsed as text.
-        bool solid = f.Length >= 5 && Encoding.ASCII.GetString(f, 0, 5).Equals("solid", StringComparison.OrdinalIgnoreCase);
+        int s0 = f.Length >= 3 && f[0] == 0xEF && f[1] == 0xBB && f[2] == 0xBF ? 3 : 0;   // UTF-8 BOM
+        while (s0 < f.Length && s0 < 256 && f[s0] is (byte)' ' or (byte)'\t' or (byte)'\r' or (byte)'\n') s0++;
+        bool solid = f.Length >= s0 + 5 && Encoding.ASCII.GetString(f, s0, 5).Equals("solid", StringComparison.OrdinalIgnoreCase);
         bool binary = f.Length >= 84 && (!solid || 84 + (long)BitConverter.ToUInt32(f, 80) * 50 == f.Length);
         if (binary)
         {

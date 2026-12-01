@@ -113,7 +113,7 @@ internal sealed class ClipboardStore : IDisposable
             c.Parameters.AddWithValue("$id", id);
             var list = new List<ClipFormat>();
             using var r = c.ExecuteReader();
-            while (r.Read()) if (!r.IsDBNull(1)) list.Add(new ClipFormat(r.GetString(0), Unpack((byte[])r[1])));
+            while (r.Read()) if (!r.IsDBNull(1)) list.Add(new ClipFormat(r.GetString(0), Unpack(r.GetString(0), (byte[])r[1])));
             return list;
         }
     }
@@ -128,7 +128,7 @@ internal sealed class ClipboardStore : IDisposable
                 c.CommandText = "SELECT ooData FROM Data WHERE lParentID = $id AND strClipBoardFormat = $f LIMIT 1";
                 c.Parameters.AddWithValue("$id", id);
                 c.Parameters.AddWithValue("$f", name);
-                if (c.ExecuteScalar() is byte[] b) return Unpack(b);
+                if (c.ExecuteScalar() is byte[] b) return Unpack(name, b);
             }
             return null;
         }
@@ -228,13 +228,18 @@ internal sealed class ClipboardStore : IDisposable
         return ms.Length < f.Data.Length * 9L / 10 ? ms.ToArray() : f.Data;
     }
 
-    internal static byte[] Unpack(byte[] stored)
+    internal static byte[] Unpack(string format, byte[] stored)
     {
-        if (stored.Length < PackMagic.Length || !stored.AsSpan(0, PackMagic.Length).SequenceEqual(PackMagic)) return stored;
-        using var z = new ZLibStream(new MemoryStream(stored, PackMagic.Length, stored.Length - PackMagic.Length), CompressionMode.Decompress);
-        using var o = new MemoryStream();
-        z.CopyTo(o);
-        return o.ToArray();
+        // Only bitmaps are ever packed: text that happens to start with the marker stays text.
+        if (!Packable(format) || stored.Length < PackMagic.Length || !stored.AsSpan(0, PackMagic.Length).SequenceEqual(PackMagic)) return stored;
+        try
+        {
+            using var z = new ZLibStream(new MemoryStream(stored, PackMagic.Length, stored.Length - PackMagic.Length), CompressionMode.Decompress);
+            using var o = new MemoryStream();
+            z.CopyTo(o);
+            return o.ToArray();
+        }
+        catch (InvalidDataException) { return stored; }
     }
 
     /// <summary>

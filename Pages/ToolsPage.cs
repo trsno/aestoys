@@ -331,10 +331,11 @@ public sealed class ToolsPage : Page
 
     private UIElement Slider(string label, int min, int max, Func<int> get, Action<int> set, string unit)
     {
-        var value = new TextBlock { Width = 60, TextAlignment = TextAlignment.Right, VerticalAlignment = VerticalAlignment.Center, Text = $"{get()} {unit}" };
+        var value = new TextBlock { Width = 60, TextAlignment = TextAlignment.Right, VerticalAlignment = VerticalAlignment.Center, Text = Value(get()) };
+        string Value(int v) => unit == "lines" && v == 1 ? "1 line" : $"{v} {unit}";
         value.SetResourceReference(TextBlock.ForegroundProperty, "TextFillColorSecondaryBrush");
         var s = new System.Windows.Controls.Slider { Minimum = min, Maximum = max, Value = get(), Width = 220, IsSnapToTickEnabled = true, TickFrequency = 1, VerticalAlignment = VerticalAlignment.Center };
-        s.ValueChanged += (_, e) => { value.Text = $"{(int)e.NewValue} {unit}"; ChangedSoon(() => set((int)e.NewValue)); };
+        s.ValueChanged += (_, e) => { value.Text = Value((int)e.NewValue); ChangedSoon(() => set((int)e.NewValue)); };
         var p = new StackPanel { Orientation = Orientation.Horizontal };
         p.Children.Add(s);
         p.Children.Add(value);

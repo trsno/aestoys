@@ -96,8 +96,8 @@ internal sealed class GrabAndMove
                 // Un-maximise on this thread too, so it can't land after a move and undo it.
                 if (restore) Native.ShowWindow(hwnd, 1 /* SW_SHOWNORMAL */);   // gives it its normal size; the move only places it
                 Native.SetWindowPos(hwnd, IntPtr.Zero, r.Left, r.Top, r.Width, r.Height, flags);
+                if (gen != _moverGen) return;   // it hung and was replaced meanwhile (the new mover owns the marker now)
                 Interlocked.Exchange(ref _applyingSince, 0);
-                if (gen != _moverGen) return;   // it hung and was replaced meanwhile
                 double ms = Perf.Ms(t);
                 if (ms > _worstApply) _worstApply = ms;
                 _applied++;
