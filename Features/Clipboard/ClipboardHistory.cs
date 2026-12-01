@@ -63,6 +63,7 @@ internal sealed class ClipboardHistory : IDisposable
     {
         _settings = settings;
         Store = new ClipboardStore(ClipboardStore.DefaultPath);
+        Store.PackOldBitmapsInBackground();
         var p = new HwndSourceParameters("aestoys clipboard") { ParentWindow = new IntPtr(-3) /* HWND_MESSAGE */, WindowStyle = 0 };
         _window = new HwndSource(p);
         _window.AddHook(WndProc);
@@ -119,18 +120,23 @@ internal sealed class ClipboardHistory : IDisposable
         if (formats.Count == 0) return;
         string text = Describe(formats);
         int max = S.MaxEntries;
-        Task.Run(() =>
+        // One after another, so two quick copies can't be saved (and listed) in the wrong order.
+        _saving = _saving.ContinueWith(_ =>
         {
-            try { Store.Add(text, formats, max); _quick?.Dispatcher.BeginInvoke(() => _quick.ReloadIfVisible()); }
+            try { Store.Add(text, formats, max); var quick = _quick; quick?.Dispatcher.BeginInvoke(() => quick.ReloadIfVisible()); }
             catch (Exception e) { App.Log("clipboard save: " + e.Message); }
-        });
+        }, TaskScheduler.Default);
     }
 
-    private static bool Open()
+    private Task _saving = Task.CompletedTask;
+
+    /// <param name="owner">Must be a window when writing: with no owner, EmptyClipboard works but
+    /// every SetClipboardData fails, which would wipe the clipboard.</param>
+    private static bool Open(IntPtr owner = default)
     {
         for (int i = 0; i < 10; i++)
         {
-            if (OpenClipboard(IntPtr.Zero)) return true;
+            if (OpenClipboard(owner)) return true;
             Thread.Sleep(20);
         }
         return false;
@@ -173,8 +179,10 @@ internal sealed class ClipboardHistory : IDisposable
             return string.Join(Environment.NewLine, Files(d.Data));
         if (formats.FirstOrDefault(f => f.Name == "CF_TEXT") is { } t)
             return Ansi.GetString(t.Data).TrimEnd('\0');
-        return formats[0].Name;
+        return formats.Count > 0 ? formats[0].Name : "";
     }
+
+    private static bool HasText(IReadOnlyList<ClipFormat> formats) => formats.Any(f => f.Name is "CF_UNICODETEXT" or "CF_TEXT" or "CF_HDROP");
 
     /// <summary>Paths in a DROPFILES block.</summary>
     internal static List<string> Files(byte[] dropfiles)
@@ -205,6 +213,8 @@ internal sealed class ClipboardHistory : IDisposable
     public void Paste(long id, bool plainText, IntPtr target)
     {
         var formats = Store.Formats(id);
+        if (formats.Count == 0) { App.Log($"clipboard: clip {id} has no data to paste"); return; }
+        if (plainText && !HasText(formats)) plainText = false;   // an image has no plain text: paste it as it is
         if (plainText)
         {
             string text = Describe(formats);
@@ -235,10 +245,8 @@ internal sealed class ClipboardHistory : IDisposable
 
     private bool SetClipboard(IReadOnlyList<ClipFormat> formats)
     {
-        if (!OpenClipboard(_window.Handle))
-        {
-            if (!Open()) return false;
-        }
+        if (!Open(_window.Handle)) return false;
+        int set = 0;
         try
         {
             EmptyClipboard();
@@ -252,6 +260,7 @@ internal sealed class ClipboardHistory : IDisposable
                 Marshal.Copy(f.Data, 0, p, f.Data.Length);
                 GlobalUnlock(mem);
                 if (SetClipboardData(id, mem) == IntPtr.Zero) GlobalFree(mem);   // on success the clipboard owns it
+                else set++;
             }
         }
         finally
@@ -259,7 +268,7 @@ internal sealed class ClipboardHistory : IDisposable
             CloseClipboard();
             _ownSequence = GetClipboardSequenceNumber();
         }
-        return true;
+        return set > 0;
     }
 
     public void Dispose()

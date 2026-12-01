@@ -1,7 +1,9 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.IO.Compression;
 using System.Linq;
+using System.Threading.Tasks;
 using Microsoft.Data.Sqlite;
 
 namespace Aestoys.Features.Clipboard;
@@ -15,6 +17,8 @@ internal sealed record ClipRow(long Id, DateTime Date, string Text, bool Pinned,
 /// per clipboard format with the exact bytes), so Ditto's database imports as a straight copy and
 /// nothing is converted or lost. Format names follow Ditto: CF_UNICODETEXT, CF_TEXT, CF_DIB,
 /// CF_HDROP, and registered names such as "HTML Format" or "PNG".
+/// The one difference: large bitmaps (CF_DIB/CF_DIBV5) are stored compressed (see <see cref="Pack"/>);
+/// raw, a single 4K screenshot is 33 MB, and they made up 94% of a 1.4 GB history.
 /// </summary>
 internal sealed class ClipboardStore : IDisposable
 {
@@ -28,8 +32,10 @@ internal sealed class ClipboardStore : IDisposable
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         _db = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = path, Mode = SqliteOpenMode.ReadWriteCreate }.ToString());
         _db.Open();
+        Exec("PRAGMA auto_vacuum=FULL;");          // takes effect on a new database: deleting clips shrinks the file
         Exec("PRAGMA journal_mode=WAL;");
         Exec("PRAGMA synchronous=NORMAL;");
+        Exec("PRAGMA journal_size_limit=8388608;"); // else the WAL file stays as big as the largest clip ever added
         // Same as Ditto's, so a copied Ditto.db is already in the right shape (extra Ditto tables are ignored).
         Exec("""
             CREATE TABLE IF NOT EXISTS Main(lID INTEGER PRIMARY KEY AUTOINCREMENT, lDate INTEGER, mText TEXT, lShortCut INTEGER, lDontAutoDelete INTEGER,
@@ -107,7 +113,7 @@ internal sealed class ClipboardStore : IDisposable
             c.Parameters.AddWithValue("$id", id);
             var list = new List<ClipFormat>();
             using var r = c.ExecuteReader();
-            while (r.Read()) if (!r.IsDBNull(1)) list.Add(new ClipFormat(r.GetString(0), (byte[])r[1]));
+            while (r.Read()) if (!r.IsDBNull(1)) list.Add(new ClipFormat(r.GetString(0), Unpack((byte[])r[1])));
             return list;
         }
     }
@@ -122,7 +128,7 @@ internal sealed class ClipboardStore : IDisposable
                 c.CommandText = "SELECT ooData FROM Data WHERE lParentID = $id AND strClipBoardFormat = $f LIMIT 1";
                 c.Parameters.AddWithValue("$id", id);
                 c.Parameters.AddWithValue("$f", name);
-                if (c.ExecuteScalar() is byte[] b) return b;
+                if (c.ExecuteScalar() is byte[] b) return Unpack(b);
             }
             return null;
         }
@@ -171,7 +177,7 @@ internal sealed class ClipboardStore : IDisposable
                     d.CommandText = "INSERT INTO Data(lParentID, strClipBoardFormat, ooData) VALUES($p, $f, $b)";
                     d.Parameters.AddWithValue("$p", id);
                     d.Parameters.AddWithValue("$f", f.Name);
-                    d.Parameters.Add("$b", SqliteType.Blob).Value = f.Data;
+                    d.Parameters.Add("$b", SqliteType.Blob).Value = Pack(f);
                     d.ExecuteNonQuery();
                 }
                 Trim(maxEntries);
@@ -192,6 +198,7 @@ internal sealed class ClipboardStore : IDisposable
     {
         if (formats.Count == 0) return null;
         var first = formats[0];
+        byte[] stored = Pack(first);   // compare with what Add stored (packing is deterministic)
         using var c = _db.CreateCommand();
         c.CommandText = """
             SELECT m.lID FROM Main m JOIN Data d ON d.lParentID = m.lID AND d.strClipBoardFormat = $f
@@ -199,10 +206,88 @@ internal sealed class ClipboardStore : IDisposable
             """;
         c.Parameters.AddWithValue("$f", first.Name);
         c.Parameters.AddWithValue("$t", text);
-        c.Parameters.AddWithValue("$len", first.Data.Length);
-        c.Parameters.Add("$b", SqliteType.Blob).Value = first.Data;
+        c.Parameters.AddWithValue("$len", stored.Length);
+        c.Parameters.Add("$b", SqliteType.Blob).Value = stored;
         return c.ExecuteScalar() is long id ? id : null;
     }
+
+    // ------------------------------------------------------------------ compressed bitmaps
+
+    private static readonly byte[] PackMagic = "AEZ1"u8.ToArray();   // a DIB starts with its header size (40+), never this
+    private const int PackMin = 64 << 10;
+
+    private static bool Packable(string format) => format is "CF_DIB" or "CF_DIBV5";
+
+    /// <summary>The bytes to store for a format: big bitmaps deflated behind a marker, the rest as is.</summary>
+    internal static byte[] Pack(ClipFormat f)
+    {
+        if (!Packable(f.Name) || f.Data.Length < PackMin) return f.Data;
+        using var ms = new MemoryStream(f.Data.Length / 8);
+        ms.Write(PackMagic);
+        using (var z = new ZLibStream(ms, CompressionLevel.Fastest, leaveOpen: true)) z.Write(f.Data);
+        return ms.Length < f.Data.Length * 9L / 10 ? ms.ToArray() : f.Data;
+    }
+
+    internal static byte[] Unpack(byte[] stored)
+    {
+        if (stored.Length < PackMagic.Length || !stored.AsSpan(0, PackMagic.Length).SequenceEqual(PackMagic)) return stored;
+        using var z = new ZLibStream(new MemoryStream(stored, PackMagic.Length, stored.Length - PackMagic.Length), CompressionMode.Decompress);
+        using var o = new MemoryStream();
+        z.CopyTo(o);
+        return o.ToArray();
+    }
+
+    /// <summary>
+    /// Compresses big bitmaps stored before compression existed (or imported from Ditto), one at a
+    /// time on a background thread so the list stays usable. The file shrinks as it goes (auto_vacuum).
+    /// </summary>
+    public void PackOldBitmapsInBackground() => Task.Run(() =>
+    {
+        try
+        {
+            var ids = new List<long>();
+            lock (_lock)
+            {
+                using var c = _db.CreateCommand();
+                c.CommandText = "SELECT lID FROM Data WHERE strClipBoardFormat IN ('CF_DIB','CF_DIBV5') AND length(ooData) >= $min AND substr(ooData,1,4) <> $m";
+                c.Parameters.AddWithValue("$min", PackMin);
+                c.Parameters.Add("$m", SqliteType.Blob).Value = PackMagic;
+                using var r = c.ExecuteReader();
+                while (r.Read()) ids.Add(r.GetInt64(0));
+            }
+            if (ids.Count == 0) return;
+            long before = 0, after = 0;
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            foreach (long id in ids)
+            {
+                string name; byte[] raw;
+                lock (_lock)
+                {
+                    using var c = _db.CreateCommand();
+                    c.CommandText = "SELECT strClipBoardFormat, ooData FROM Data WHERE lID = $id";
+                    c.Parameters.AddWithValue("$id", id);
+                    using var r = c.ExecuteReader();
+                    if (!r.Read() || r.IsDBNull(1)) continue;
+                    name = r.GetString(0); raw = (byte[])r[1];
+                }
+                byte[] packed = Pack(new ClipFormat(name, raw));   // outside the lock: this is the slow part
+                before += raw.Length; after += packed.Length;
+                if (ReferenceEquals(packed, raw)) continue;
+                lock (_lock)
+                {
+                    using var u = _db.CreateCommand();
+                    u.CommandText = "UPDATE Data SET ooData = $b WHERE lID = $id AND length(ooData) = $len";
+                    u.Parameters.Add("$b", SqliteType.Blob).Value = packed;
+                    u.Parameters.AddWithValue("$id", id);
+                    u.Parameters.AddWithValue("$len", raw.Length);
+                    u.ExecuteNonQuery();
+                }
+            }
+            lock (_lock) Exec("PRAGMA wal_checkpoint(TRUNCATE);");
+            App.Log($"clipboard: compressed {ids.Count} stored bitmaps, {before >> 20} MB -> {after >> 20} MB in {sw.Elapsed.TotalSeconds:0.0} s");
+        }
+        catch (Exception e) { App.Log("clipboard: compressing stored bitmaps: " + e.Message); }
+    });
 
     private static long Crc(IReadOnlyList<ClipFormat> formats)
     {
