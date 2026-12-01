@@ -328,8 +328,8 @@ internal sealed class ColorPicker : IDisposable
         _panel!.Update(bmp, px, py);
     }
 
-    /// <summary>The first visible format (what the panel shows); falls back to the copied one.</summary>
-    private string ShownFormat() => S.Formats.FirstOrDefault(f => f.Value.Visible).Key ?? S.CopiedFormat;
+    /// <summary>What the panel shows: the format a click copies.</summary>
+    private string ShownFormat() => S.Formats.ContainsKey(S.CopiedFormat) ? S.CopiedFormat : "HEX";
 
     private static double DpiAt(Native.POINT pt)
     {
