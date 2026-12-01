@@ -521,7 +521,10 @@ unsafe extern "system" fn subclass_scaffold(hwnd: HWND, lparam: LPARAM) -> BOOL 
     let mut class = [0u16; 64];
     let n = GetClassNameW(hwnd, &mut class) as usize;
     if String::from_utf16_lossy(&class[..n]) == "TITLE_BAR_SCAFFOLDING_WINDOW_CLASS" {
-        guard("drag window region", (), || update_region(hwnd));
+        guard("drag window region", (), || {
+            fit_drag_window(hwnd);
+            update_region(hwnd);
+        });
         let mut existing = 0usize;
         if !GetWindowSubclass(hwnd, Some(scaffold_proc), SCAFFOLD_SUBCLASS, Some(&mut existing)).as_bool() {
             let ok = SetWindowSubclass(hwnd, Some(scaffold_proc), SCAFFOLD_SUBCLASS, 0).as_bool();
@@ -632,6 +635,15 @@ unsafe fn control_rects(diag: &IXamlDiagnostics) -> Vec<(f32, f32, f32, f32)> {
             .collect()
     };
     let rects: Vec<_> = controls.into_iter().filter_map(|h| element_rect(diag, h).map(|r| (h, r))).collect();
+    if std::path::Path::new(&format!("{}/debug-rects", data_dir())).exists() {
+        let mut g = ELEMENTS.lock().unwrap();
+        let m = map(&mut g);
+        for (h, r) in &rects {
+            if let Some(e) = m.get(h) {
+                log(&format!("rect {}#{} {:?}", e.ty.rsplit('.').next().unwrap_or(""), e.name, r));
+            }
+        }
+    }
     let rects: Vec<_> = rects.into_iter().map(|(_, r)| r).collect();
     let previous = map(&mut CONTROL_RECTS.lock().unwrap()).insert(tid, (std::time::Instant::now(), rects.clone()));
     if previous.map(|(_, r)| r.len()) != Some(rects.len()) {
@@ -667,7 +679,13 @@ static REGIONS: Mutex<Option<HashMap<isize, Vec<RECT>>>> = Mutex::new(None);
 /// the mouse in Explorer's main process.) Inactive: the full window again.
 unsafe fn update_region(scaffold: HWND) {
     let key = scaffold.0 as isize;
-    let holes: Vec<RECT> = if ACTIVE.load(Ordering::Acquire) { button_rects_in(scaffold) } else { Vec::new() };
+    let mut holes: Vec<RECT> = if ACTIVE.load(Ordering::Acquire) { button_rects_in(scaffold) } else { Vec::new() };
+    // The window's size is part of the region: remember it with the holes.
+    let mut size = RECT::default();
+    let _ = GetWindowRect(scaffold, &mut size);
+    if !holes.is_empty() {
+        holes.push(RECT { left: -1, top: -1, right: size.right - size.left, bottom: size.bottom - size.top });
+    }
     {
         let mut regions = REGIONS.lock().unwrap();
         let regions = map(&mut regions);
@@ -685,10 +703,8 @@ unsafe fn update_region(scaffold: HWND) {
         SetWindowRgn(scaffold, HRGN::default(), true);
         return;
     }
-    let mut size = RECT::default();
-    let _ = GetWindowRect(scaffold, &mut size);
     let region = CreateRectRgn(0, 0, size.right - size.left, size.bottom - size.top);
-    for r in &holes {
+    for r in holes.iter().filter(|r| r.left >= 0) {
         let hole = CreateRectRgn(r.left, r.top, r.right, r.bottom);
         CombineRgn(region, region, hole, RGN_DIFF);
         let _ = DeleteObject(hole);
@@ -696,6 +712,36 @@ unsafe fn update_region(scaffold: HWND) {
     // The system owns the region from here on.
     if SetWindowRgn(scaffold, region, true) == 0 {
         let _ = DeleteObject(region);
+    }
+}
+
+/// Bottom of the XAML header, in the drag window's parent's client pixels.
+unsafe fn header_bottom(scaffold: HWND) -> Option<i32> {
+    let parent = GetParent(scaffold).ok()?;
+    let bridge = FindWindowExW(GetAncestor(scaffold, GA_ROOT), HWND::default(), w!("Microsoft.UI.Content.DesktopChildSiteBridge"), PCWSTR::null()).ok()?;
+    let mut r = RECT::default();
+    GetWindowRect(bridge, &mut r).ok()?;
+    let mut pt = POINT { x: r.left, y: r.bottom };
+    let _ = ScreenToClient(parent, &mut pt);
+    Some(pt.y)
+}
+
+/// Re-sizes the drag window when it doesn't reach the header's bottom (or,
+/// when inactive, has been stretched): WM_WINDOWPOSCHANGING does the rest.
+unsafe fn fit_drag_window(scaffold: HWND) {
+    let Ok(parent) = GetParent(scaffold) else { return };
+    let mut r = RECT::default();
+    if GetWindowRect(scaffold, &mut r).is_err() {
+        return;
+    }
+    let mut top = POINT { x: r.left, y: r.top };
+    let _ = ScreenToClient(parent, &mut top);
+    let Some(bottom) = header_bottom(scaffold) else { return };
+    let active = ACTIVE.load(Ordering::Acquire);
+    let height = r.bottom - r.top;
+    let target = bottom - top.y;
+    if active && height < target {
+        let _ = SetWindowPos(scaffold, HWND::default(), 0, 0, r.right - r.left, target, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
     }
 }
 
@@ -733,6 +779,19 @@ unsafe extern "system" fn scaffold_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lp
         let hit = if msg == WM_NCLBUTTONDOWN { wparam.0 as i32 } else { -100 };
         let over = guard("click diag", false, || control_at(hwnd, x, y));
         log(&format!("drag window got click at {x},{y} hit={hit} over_control={over}"));
+    }
+    if msg == WM_WINDOWPOSCHANGING && ACTIVE.load(Ordering::Acquire) {
+        // Explorer sizes the drag window for its stock title bar (35 px); stretch
+        // it to the bottom of the one-row header so the strip under the
+        // caption buttons drags too. (Buttons are cut out by the region.)
+        let wp = &mut *(lparam.0 as *mut WINDOWPOS);
+        if !wp.flags.contains(SWP_NOSIZE) {
+            if let Some(height) = guard("drag window height", None, || header_bottom(hwnd).map(|b| b - wp.y)) {
+                if height > wp.cy {
+                    wp.cy = height;
+                }
+            }
+        }
     }
     if msg == WM_NCHITTEST || msg == WM_WINDOWPOSCHANGED {
         guard("drag window region", (), || update_region(hwnd));
