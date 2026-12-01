@@ -166,6 +166,8 @@ public sealed class ClipboardSettings
     public int PreviewLines { get; set; } = 1;
     /// <summary>Every second row of the list gets a light fill.</summary>
     public bool AlternateRows { get; set; }
+    /// <summary>Numbers the first 10 clips; Ctrl+1...0 pastes them (Ditto's quick paste). Off: no numbers, no shortcut.</summary>
+    public bool QuickPasteNumbers { get; set; }
     public bool DittoImported { get; set; }
     public double Width { get; set; } = 460;
     public double Height { get; set; } = 560;

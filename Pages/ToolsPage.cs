@@ -130,6 +130,7 @@ public sealed class ToolsPage : Page
                     Changed(() => T.Clipboard.MaxEntries = sizes[v]);
                 };
                 body.Children.Add(Row("Clips to keep (pinned ones are always kept)", keep));
+                body.Children.Add(Switch("Number the first 10 clips (Ctrl+1…0 pastes them)", () => T.Clipboard.QuickPasteNumbers, v => T.Clipboard.QuickPasteNumbers = v));
                 body.Children.Add(Switch("Alternating row colours", () => T.Clipboard.AlternateRows, v => T.Clipboard.AlternateRows = v));
                 body.Children.Add(Slider("Lines of text shown per clip", 1, 10, () => T.Clipboard.PreviewLines, v => T.Clipboard.PreviewLines = v, "lines"));
                 body.Children.Add(Note("Copies that password managers mark as private aren't saved."));

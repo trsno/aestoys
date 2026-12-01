@@ -28,11 +28,12 @@ internal sealed class ClipItem : INotifyPropertyChanged
     private ImageSource? _thumb;
     private bool _thumbTried;
 
-    public ClipItem(ClipRow row, int index, ClipboardStore store, int lines = 1)
+    public ClipItem(ClipRow row, int index, ClipboardStore store, int lines = 1, bool numbered = false)
     {
         _store = store;
         Row = row;
-        Number = index < 10 ? ((index + 1) % 10).ToString() : "";
+        NumberVisibility = numbered ? Visibility.Visible : Visibility.Collapsed;
+        Number = numbered && index < 10 ? ((index + 1) % 10).ToString() : "";
         Text = row.IsImage && !row.IsFiles && (row.Text is "CF_DIB" or "PNG" or "") ? "Image" : Preview(row.Text, Math.Clamp(lines, 1, 10));
     }
 
@@ -56,6 +57,8 @@ internal sealed class ClipItem : INotifyPropertyChanged
     public ClipRow Row { get; }
     public long Id => Row.Id;
     public string Number { get; }
+    /// <summary>The number column is there only while quick-paste numbers are switched on.</summary>
+    public Visibility NumberVisibility { get; }
     public string Text { get; }
     public bool Pinned => Row.Pinned;
     public Visibility PinVisibility => Row.Pinned ? Visibility.Visible : Visibility.Collapsed;
@@ -231,11 +234,11 @@ internal sealed class QuickPasteWindow : FluentWindow
             </Border.Style>
             <Grid Margin="0,1,0,1">
                 <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="22" />
+                    <ColumnDefinition Width="Auto" />
                     <ColumnDefinition Width="*" />
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
-                <TextBlock Text="{Binding Number, Mode=OneTime}" FontSize="11" Opacity="0.55" VerticalAlignment="Center" />
+                <TextBlock Text="{Binding Number, Mode=OneTime}" Visibility="{Binding NumberVisibility, Mode=OneTime}" Width="22" FontSize="11" Opacity="0.55" VerticalAlignment="Center" />
                 <StackPanel Grid.Column="1">
                     <Image Source="{Binding Thumb}" Visibility="{Binding ImageVisibility, Mode=OneTime}" Height="40" MaxWidth="200" HorizontalAlignment="Left" Stretch="Uniform" Margin="0,2,0,2" />
                     <TextBlock Text="{Binding Text, Mode=OneTime}" Visibility="{Binding TextVisibility, Mode=OneTime}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
@@ -307,8 +310,9 @@ internal sealed class QuickPasteWindow : FluentWindow
         var store = _history.Store;
         int limit = Math.Max(100, _settings.Tools.Clipboard.MaxEntries + 200);
         int lines = _settings.Tools.Clipboard.PreviewLines;
+        bool numbered = _settings.Tools.Clipboard.QuickPasteNumbers;
         List<ClipItem> items;   // built off the UI thread too: that's where the text is cut down
-        try { items = await Task.Run(() => store.List(q, limit).Select((r, i) => new ClipItem(r, i, store, lines)).ToList()); }
+        try { items = await Task.Run(() => store.List(q, limit).Select((r, i) => new ClipItem(r, i, store, lines, numbered)).ToList()); }
         catch (Exception e) { App.Log("clipboard list: " + e.Message); return; }
         if (version != _loadVersion) return;
         _list.ItemsSource = items;
@@ -369,7 +373,7 @@ internal sealed class QuickPasteWindow : FluentWindow
                 if (Selected is { } d) Remove(d);
                 e.Handled = true; return;
         }
-        if (mods == ModifierKeys.Control && e.Key is >= Key.D0 and <= Key.D9 or >= Key.NumPad0 and <= Key.NumPad9)
+        if (_settings.Tools.Clipboard.QuickPasteNumbers && mods == ModifierKeys.Control && e.Key is >= Key.D0 and <= Key.D9 or >= Key.NumPad0 and <= Key.NumPad9)
         {
             int n = e.Key >= Key.NumPad0 ? e.Key - Key.NumPad0 : e.Key - Key.D0;
             int index = n == 0 ? 9 : n - 1;
