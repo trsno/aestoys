@@ -207,6 +207,18 @@ public sealed class ToolsPage : Page
                 body.Children.Add(Action("See what it looks like", "Test", () => App.Notify(Features.Tools.EyeRest.Title, Features.Tools.EyeRest.Message)));
                 body.Children.Add(Note("Nothing is shown while the PC is locked; unlocking starts the countdown again."));
             });
+        Section("Experimental");
+        Tool(SymbolRegular.Beaker24, "Compact File Explorer", "One-row header: back, forward, up and refresh, then the commands, centred. Tabs, address bar and search are hidden",
+            () => T.CompactExplorer.Enabled, v => T.CompactExplorer.Enabled = v, body =>
+            {
+                body.Children.Add(Action("Layout, spacing and header height", "Edit rules.txt", () =>
+                {
+                    if (System.IO.File.Exists(Features.Tools.CompactExplorer.RulesPath))
+                        System.Diagnostics.Process.Start("notepad.exe", $"\"{Features.Tools.CompactExplorer.RulesPath}\"");
+                }));
+                body.Children.Add(Note("Saving rules.txt updates open File Explorer windows right away."));
+                body.Children.Add(Note("aestoys changes File Explorer's own header from inside Explorer while aestoys runs; switching this off or quitting aestoys puts Explorer back. The header height needs Microsoft's public symbols for Windows.UI.FileExplorer.dll, downloaded once per Windows update. If they don't match, Explorer is left as it is."));
+            });
         // Shown again, or changed from the tray menu while shown: show the current values.
         Loaded += (_, _) => { Sync(); App.SettingsChangedElsewhere += Sync; };
         Unloaded += (_, _) => App.SettingsChangedElsewhere -= Sync;

@@ -1,0 +1,132 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.Linq;
+using System.Threading.Tasks;
+using System.Windows.Threading;
+using Aestoys.Interop;
+
+namespace Aestoys.Features.Tools;
+
+/// <summary>
+/// Experimental: a one-row File Explorer header (back/forward/up/refresh, then the command bar;
+/// no tabs, address bar or search). Explorer's header is WinUI 3, so the work happens inside
+/// explorer.exe: explorer-compact.exe (Native\ExplorerCompact) attaches explorer_compact_tap.dll
+/// through Windows' XAML Diagnostics API, once per Explorer window. The DLL changes the header's
+/// XAML properties from rules.txt and shrinks the header with a hook whose address comes from
+/// Microsoft's public symbols for Windows.UI.FileExplorer.dll.
+///
+/// aestoys switches the layout by writing "1"/"0" to <see cref="DataDir"/>\enabled; the DLL watches
+/// that file and applies or undoes the layout live. The DLL can't be unloaded from Explorer, so
+/// "off" (also written when aestoys quits) leaves it attached but inert.
+/// </summary>
+internal sealed class CompactExplorer : IDisposable
+{
+    public static string DataDir { get; } = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "aestoys", "ExplorerCompact");
+    public static string RulesPath => Path.Combine(DataDir, "rules.txt");
+    private static string Injector => Path.Combine(AppContext.BaseDirectory, "explorer-compact.exe");
+
+    /// <summary>A new Explorer window gets its XAML a moment after it shows; try then and once more later.</summary>
+    private static readonly TimeSpan[] Attempts = { TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(4) };
+
+    private readonly Win32.WinEventProc _proc;
+    private IntPtr _hook;
+    private readonly DispatcherTimer _timer = new() { Interval = TimeSpan.FromMilliseconds(500) };
+    /// <summary>Explorer processes to attach to, and when.</summary>
+    private readonly List<(uint Pid, DateTime Due)> _queue = new();
+    private bool _running;
+
+    public CompactExplorer()
+    {
+        _proc = OnWinEvent;
+        _timer.Tick += (_, _) => Flush();
+    }
+
+    public void Apply(bool enabled)
+    {
+        if (enabled == _running) return;
+        _running = enabled;
+        Directory.CreateDirectory(DataDir);
+        if (!File.Exists(RulesPath))
+        {
+            string shipped = Path.Combine(AppContext.BaseDirectory, "explorer-compact-rules.txt");
+            if (File.Exists(shipped)) File.Copy(shipped, RulesPath);
+        }
+        WriteEnabled(enabled);
+        if (enabled)
+        {
+            _hook = Win32.SetWinEventHook(Win32.EVENT_OBJECT_SHOW, Win32.EVENT_OBJECT_SHOW, IntPtr.Zero, _proc, 0, 0, Win32.WINEVENT_SKIPOWNPROCESS);
+            foreach (var p in Process.GetProcessesByName("explorer"))
+            {
+                Enqueue((uint)p.Id, TimeSpan.Zero);
+                p.Dispose();
+            }
+        }
+        else
+        {
+            if (_hook != IntPtr.Zero) { Win32.UnhookWinEvent(_hook); _hook = IntPtr.Zero; }
+            _queue.Clear();
+            _timer.Stop();
+        }
+    }
+
+    private static void WriteEnabled(bool on)
+    {
+        try { File.WriteAllText(Path.Combine(DataDir, "enabled"), on ? "1" : "0"); }
+        catch (Exception e) { App.Log("compact explorer: can't write state: " + e.Message); }
+    }
+
+    private void OnWinEvent(IntPtr hook, uint evt, IntPtr hwnd, int idObject, int idChild, uint thread, uint time)
+    {
+        if (idObject != 0 || hwnd == IntPtr.Zero || Win32.ClassName(hwnd) != "CabinetWClass") return;
+        Native.GetWindowThreadProcessId(hwnd, out uint pid);
+        foreach (var delay in Attempts) Enqueue(pid, delay);
+    }
+
+    private void Enqueue(uint pid, TimeSpan delay)
+    {
+        _queue.Add((pid, DateTime.UtcNow + delay));
+        if (delay == TimeSpan.Zero) Flush();
+        else _timer.Start();
+    }
+
+    /// <summary>Attaches to every Explorer process that is due. Attaching twice is harmless: the DLL
+    /// keeps one watcher per window thread.</summary>
+    private void Flush()
+    {
+        var now = DateTime.UtcNow;
+        var due = _queue.Where(q => q.Due <= now).Select(q => q.Pid).Distinct().ToArray();
+        _queue.RemoveAll(q => q.Due <= now);
+        if (_queue.Count == 0) _timer.Stop();
+        if (due.Length == 0 || !File.Exists(Injector)) return;
+        string args = $"--data \"{DataDir}\" " + string.Join(" ", due.Select(p => $"--pid {p}"));
+        Task.Run(() => RunInjector(args));
+    }
+
+    private static void RunInjector(string args)
+    {
+        try
+        {
+            using var p = Process.Start(new ProcessStartInfo(Injector, args)
+            {
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+            });
+            if (p is null) return;
+            string output = p.StandardOutput.ReadToEnd() + p.StandardError.ReadToEnd();
+            if (!p.WaitForExit(180_000)) { p.Kill(); output += "timed out\n"; }
+            Directory.CreateDirectory(Path.Combine(DataDir, "logs"));
+            File.AppendAllText(Path.Combine(DataDir, "logs", "injector.log"), $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss}] {args}\n{output}");
+        }
+        catch (Exception e) { App.Log("compact explorer: injector failed: " + e.Message); }
+    }
+
+    public void Dispose()
+    {
+        // Explorer goes back to stock when aestoys isn't running.
+        if (_running) Apply(false);
+    }
+}

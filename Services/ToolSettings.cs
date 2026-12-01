@@ -241,4 +241,12 @@ public sealed class ToolsSettings
     public WindowTransparencySettings Transparency { get; set; } = new();
     public EyeRestSettings EyeRest { get; set; } = new();
     public ExplorerAddonsSettings ExplorerAddons { get; set; } = new();
+    public CompactExplorerSettings CompactExplorer { get; set; } = new();
+}
+
+/// <summary>Experimental: one-row File Explorer header (Features.Tools.CompactExplorer). The layout
+/// itself is in %LOCALAPPDATA%\aestoys\ExplorerCompact\rules.txt.</summary>
+public sealed class CompactExplorerSettings
+{
+    public bool Enabled { get; set; } = false;
 }

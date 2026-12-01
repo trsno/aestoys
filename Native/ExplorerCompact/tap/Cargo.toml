@@ -1,0 +1,11 @@
+[package]
+name = "explorer_compact_tap"
+version = "0.1.0"
+edition = "2021"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+windows = { workspace = true }
+windows-core = { workspace = true }

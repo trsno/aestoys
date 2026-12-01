@@ -1,0 +1,711 @@
+﻿//! XAML Diagnostics TAP that aestoys loads into explorer.exe (through
+//! `InitializeXamlDiagnosticsEx`) for the experimental compact Explorer header.
+//!
+//! - Each Explorer window has its own XAML UI thread. A `Watcher` per thread
+//!   receives every element added to or removed from that thread's tree.
+//! - Elements matched by `rules.txt` get properties set; the original values
+//!   are remembered so turning the layout off puts everything back.
+//! - aestoys turns the layout on and off by writing `enabled` (`1`/`0`) in the
+//!   data folder. A background thread notices and posts a message to each UI
+//!   thread's message-only window, so the changes run on the owning thread.
+//! - The header height comes from a vtable hook (see `height.rs`).
+#![allow(non_snake_case)]
+
+mod height;
+mod ops;
+mod rules;
+mod xamlom;
+
+use std::collections::HashMap;
+use std::ffi::c_void;
+use std::io::Write;
+use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, Once, OnceLock};
+
+use windows::core::{implement, w, IUnknown, Interface, Result, GUID, HRESULT, HSTRING, PCWSTR};
+use windows::Win32::Foundation::{
+    BOOL, CLASS_E_CLASSNOTAVAILABLE, E_FAIL, E_POINTER, E_UNEXPECTED, HMODULE, HWND, LPARAM, LRESULT, RECT, S_FALSE, S_OK,
+    WPARAM,
+};
+use windows::Win32::Storage::FileSystem::{
+    FindFirstChangeNotificationW, FindNextChangeNotification, FILE_NOTIFY_CHANGE_FILE_NAME, FILE_NOTIFY_CHANGE_LAST_WRITE,
+};
+use windows::Win32::Foundation::POINT;
+use windows::Win32::Graphics::Gdi::ScreenToClient;
+use windows::Win32::System::Com::{IClassFactory, IClassFactory_Impl};
+use windows::Win32::UI::HiDpi::GetDpiForWindow;
+use windows::Win32::UI::Shell::{DefSubclassProc, GetWindowSubclass, RemoveWindowSubclass, SetWindowSubclass};
+use windows::Win32::System::LibraryLoader::{
+    GetModuleHandleExW, GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+};
+use windows::Win32::System::Ole::{IObjectWithSite, IObjectWithSite_Impl};
+use windows::Win32::System::Threading::{GetCurrentThreadId, WaitForSingleObject, INFINITE};
+use windows::Win32::UI::WindowsAndMessaging::*;
+
+use xamlom::*;
+
+/// {6B3E1A52-9C47-4D0E-8F2A-3C5D7E91B4A8}
+pub const CLSID_TAP: GUID = GUID::from_u128(0x6b3e1a52_9c47_4d0e_8f2a_3c5d7e91b4a8);
+
+const WM_APP_STATE: u32 = WM_APP + 1;
+const RELAYOUT_TIMER: usize = 1;
+
+// ---------------------------------------------------------------------------
+// Data folder and logging
+// ---------------------------------------------------------------------------
+
+static DATA_DIR: OnceLock<String> = OnceLock::new();
+
+pub(crate) fn data_dir() -> &'static str {
+    DATA_DIR.get().map(String::as_str).unwrap_or(".")
+}
+
+static LOG: Mutex<Option<std::fs::File>> = Mutex::new(None);
+
+pub(crate) fn log(msg: &str) {
+    let Ok(mut guard) = LOG.lock() else { return };
+    if guard.is_none() {
+        let dir = format!("{}\\logs", data_dir());
+        let _ = std::fs::create_dir_all(&dir);
+        let path = format!("{dir}\\tap-{}.log", std::process::id());
+        // Keep logs small: start over once a file passes 1 MB.
+        let big = std::fs::metadata(&path).map(|m| m.len() > 1 << 20).unwrap_or(false);
+        *guard = std::fs::OpenOptions::new().create(true).append(!big).write(true).truncate(big).open(path).ok();
+    }
+    if let Some(f) = guard.as_mut() {
+        let tid = unsafe { GetCurrentThreadId() };
+        let _ = writeln!(f, "[{tid}] {msg}");
+    }
+}
+
+/// Runs `f`, turning a panic into `default`. A panic must never unwind into
+/// Explorer's frames.
+pub(crate) fn guard<T>(what: &str, default: T, f: impl FnOnce() -> T) -> T {
+    match catch_unwind(AssertUnwindSafe(f)) {
+        Ok(v) => v,
+        Err(_) => {
+            log(&format!("PANIC in {what}"));
+            default
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Shared state
+// ---------------------------------------------------------------------------
+
+struct ElementInfo {
+    ty: String,
+    name: String,
+    parent: InstanceHandle,
+    thread: u32,
+}
+
+/// Every live element seen by any watcher.
+static ELEMENTS: Mutex<Option<HashMap<InstanceHandle, ElementInfo>>> = Mutex::new(None);
+/// Changes made per matched element, for undo.
+static APPLIED: Mutex<Option<HashMap<InstanceHandle, Vec<ops::Change>>>> = Mutex::new(None);
+/// Per UI thread: message window and that thread's tree service (raw, AddRef'd).
+static THREADS: Mutex<Option<HashMap<u32, (isize, usize, usize)>>> = Mutex::new(None);
+/// Dispatchers already watched (raw, AddRef'd), so re-injection can't double up.
+static DISPATCHERS: Mutex<Vec<usize>> = Mutex::new(Vec::new());
+
+/// Layout on (enabled by aestoys, and the height hook works if one is needed).
+static ACTIVE: AtomicBool = AtomicBool::new(false);
+static RULES: Mutex<Option<Arc<Vec<rules::Rule>>>> = Mutex::new(None);
+
+fn map<K, V>(m: &mut Option<HashMap<K, V>>) -> &mut HashMap<K, V> {
+    m.get_or_insert_with(HashMap::new)
+}
+
+fn read_enabled() -> bool {
+    std::fs::read_to_string(format!("{}\\enabled", data_dir())).map(|s| s.trim() == "1").unwrap_or(false)
+}
+
+/// Re-reads `enabled` and the rules. Returns whether the layout is active.
+fn refresh_state() -> bool {
+    let on = read_enabled();
+    let height: i32 = rules::option("header-height").and_then(|v| v.parse().ok()).unwrap_or(0);
+    height::set_height(if on { height } else { 0 });
+    // Fail closed: the one-row layout only makes sense in a shorter header.
+    let active = on && (height == 0 || height::is_installed());
+    if on && !active {
+        log("header-height is set but the height hook is unavailable; leaving Explorer stock");
+    }
+    *RULES.lock().unwrap() = Some(Arc::new(if active { rules::load() } else { Vec::new() }));
+    ACTIVE.store(active, Ordering::Release);
+    log(&format!("state: {}", if active { "on" } else { "off" }));
+    active
+}
+
+fn current_rules() -> Arc<Vec<rules::Rule>> {
+    RULES.lock().unwrap().clone().unwrap_or_default()
+}
+
+/// Watches the data folder; when `enabled` or `rules.txt` changes, refreshes
+/// the state and tells every UI thread.
+fn start_state_thread() {
+    static ONCE: Once = Once::new();
+    ONCE.call_once(|| {
+        std::thread::spawn(|| {
+            guard("state thread", (), || unsafe {
+                let signature = || {
+                    let rules_time = std::fs::metadata(rules::path()).and_then(|m| m.modified()).ok();
+                    (read_enabled(), rules_time)
+                };
+                let mut last = signature();
+                let dir = HSTRING::from(data_dir());
+                let Ok(change) = FindFirstChangeNotificationW(&dir, false, FILE_NOTIFY_CHANGE_LAST_WRITE | FILE_NOTIFY_CHANGE_FILE_NAME)
+                else {
+                    log("can't watch the data folder; on/off won't apply until Explorer restarts");
+                    return;
+                };
+                loop {
+                    WaitForSingleObject(change, INFINITE);
+                    std::thread::sleep(std::time::Duration::from_millis(150));
+                    let _ = FindNextChangeNotification(change);
+                    let now = signature();
+                    if now == last {
+                        continue;
+                    }
+                    // Edited rules: undo and redo, so removed or changed rules stop applying.
+                    let rules_changed = now.1 != last.1;
+                    last = now;
+                    refresh_state();
+                    broadcast(rules_changed);
+                }
+            });
+        });
+    });
+}
+
+/// Tells every UI thread to sync; `redo` also re-applies elements already done.
+fn broadcast(redo: bool) {
+    let windows: Vec<isize> = map(&mut THREADS.lock().unwrap()).values().map(|(hwnd, _, _)| *hwnd).collect();
+    for hwnd in windows {
+        unsafe {
+            let _ = PostMessageW(HWND(hwnd as *mut c_void), WM_APP_STATE, WPARAM(redo as usize), LPARAM(0));
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Applying and undoing rules (UI thread only)
+// ---------------------------------------------------------------------------
+
+/// Element chain (element first, then ancestors) for selector matching.
+fn ancestry(handle: InstanceHandle, depth: usize) -> Vec<(String, String)> {
+    let mut guard = ELEMENTS.lock().unwrap();
+    let map = map(&mut guard);
+    let mut out = Vec::new();
+    let mut h = handle;
+    while out.len() < depth {
+        let Some(info) = map.get(&h) else { break };
+        out.push((info.ty.clone(), info.name.clone()));
+        h = info.parent;
+    }
+    out
+}
+
+unsafe fn apply_element(vts: &IVisualTreeService2, diag: &IXamlDiagnostics, handle: InstanceHandle) {
+    let rules = current_rules();
+    if rules.is_empty() || map(&mut APPLIED.lock().unwrap()).contains_key(&handle) {
+        return;
+    }
+    let depth = rules.iter().map(|r| r.selector.depth()).max().unwrap_or(1);
+    let owned = ancestry(handle, depth);
+    let Some((ty, name)) = owned.first().cloned() else { return };
+    let chain: Vec<rules::Ident> = owned.iter().map(|(t, n)| (t.as_str(), n.as_str())).collect();
+    let mut changes = Vec::new();
+    for rule in rules.iter().filter(|r| r.selector.matches(&chain)) {
+        if let rules::Action::Set { property, value_type, value } = &rule.action {
+            match ops::resolve(vts, handle, property).and_then(|(h, p)| ops::set(vts, diag, h, p, value_type, value)) {
+                Ok(change) => changes.push(change),
+                Err(e) => log(&format!("rules.txt:{}: {ty}#{name} {property}: {e}", rule.line)),
+            }
+        }
+    }
+    if !changes.is_empty() {
+        map(&mut APPLIED.lock().unwrap()).insert(handle, changes);
+    }
+}
+
+unsafe fn undo_element(vts: &IVisualTreeService2, diag: &IXamlDiagnostics, changes: Vec<ops::Change>) {
+    // Undo in reverse so a property set twice ends at its first original.
+    for change in changes.into_iter().rev() {
+        if let Err(e) = ops::undo(vts, diag, change) {
+            log(&e);
+        }
+    }
+}
+
+/// Brings this thread's elements in line with ACTIVE; `redo` first undoes
+/// everything so edited rules take effect.
+unsafe fn sync_thread(vts: &IVisualTreeService2, diag: &IXamlDiagnostics, redo: bool) {
+    let tid = GetCurrentThreadId();
+    let mine: Vec<InstanceHandle> = map(&mut ELEMENTS.lock().unwrap())
+        .iter()
+        .filter(|(_, info)| info.thread == tid)
+        .map(|(h, _)| *h)
+        .collect();
+    let active = ACTIVE.load(Ordering::Acquire);
+    if redo || !active {
+        for &h in &mine {
+            let changes = map(&mut APPLIED.lock().unwrap()).remove(&h);
+            if let Some(changes) = changes {
+                undo_element(vts, diag, changes);
+            }
+        }
+    }
+    if active {
+        for h in mine {
+            apply_element(vts, diag, h);
+        }
+    }
+}
+
+/// Makes Explorer ask for the header size again (it does so when the window
+/// is resized) by resizing this thread's Explorer windows by 1 px and back.
+unsafe fn relayout() {
+    unsafe extern "system" fn each(hwnd: HWND, _: LPARAM) -> BOOL {
+        let mut class = [0u16; 32];
+        let n = GetClassNameW(hwnd, &mut class) as usize;
+        if String::from_utf16_lossy(&class[..n]) == "CabinetWClass" && IsWindowVisible(hwnd).as_bool() {
+            let mut r = RECT::default();
+            if GetWindowRect(hwnd, &mut r).is_ok() {
+                let flags = SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER;
+                if IsZoomed(hwnd).as_bool() {
+                    let mut c = RECT::default();
+                    let _ = GetClientRect(hwnd, &mut c);
+                    let size = (c.right as u32 & 0xFFFF) | ((c.bottom as u32 & 0xFFFF) << 16);
+                    SendMessageW(hwnd, WM_SIZE, WPARAM(SIZE_MAXIMIZED as usize), LPARAM(size as isize));
+                } else {
+                    let (w, h) = (r.right - r.left, r.bottom - r.top);
+                    let _ = SetWindowPos(hwnd, HWND::default(), 0, 0, w, h + 1, flags);
+                    let _ = SetWindowPos(hwnd, HWND::default(), 0, 0, w, h, flags);
+                }
+            }
+            let _ = EnumChildWindows(hwnd, Some(subclass_scaffold), LPARAM(0));
+        }
+        BOOL(1)
+    }
+    let _ = EnumThreadWindows(GetCurrentThreadId(), Some(each), LPARAM(0));
+}
+
+// ---------------------------------------------------------------------------
+// Title bar drag area
+//
+// Explorer's TITLE_BAR_SCAFFOLDING_WINDOW_CLASS window covers the strip where
+// the tabs were (from the end of the tabs to the right edge) and turns clicks
+// into window drags. With the command bar moved up there, it would swallow
+// clicks on Sort, View, Preview and so on. The window belongs to the same UI
+// thread, so we subclass it: over a control it answers HTTRANSPARENT and the
+// click goes to the XAML underneath; empty parts of the header still drag.
+// ---------------------------------------------------------------------------
+
+const SCAFFOLD_SUBCLASS: usize = 0xEC01;
+
+unsafe extern "system" fn subclass_scaffold(hwnd: HWND, _: LPARAM) -> BOOL {
+    let mut class = [0u16; 64];
+    let n = GetClassNameW(hwnd, &mut class) as usize;
+    if String::from_utf16_lossy(&class[..n]) == "TITLE_BAR_SCAFFOLDING_WINDOW_CLASS" {
+        let mut existing = 0usize;
+        if !GetWindowSubclass(hwnd, Some(scaffold_proc), SCAFFOLD_SUBCLASS, Some(&mut existing)).as_bool() {
+            let ok = SetWindowSubclass(hwnd, Some(scaffold_proc), SCAFFOLD_SUBCLASS, 0).as_bool();
+            log(&format!("title bar drag window subclassed: {ok}"));
+        }
+    }
+    BOOL(1)
+}
+
+/// Whether an element sits in the navigation buttons or the command bar, and
+/// not under a part the layout hides (those keep their old sizes).
+fn in_compact_row(elements: &HashMap<InstanceHandle, ElementInfo>, handle: InstanceHandle) -> bool {
+    let mut h = handle;
+    let mut row = false;
+    for _ in 0..64 {
+        let Some(e) = elements.get(&h) else { break };
+        let short = e.ty.rsplit('.').next().unwrap_or(&e.ty);
+        match (short, e.name.as_str()) {
+            (_, "FileExplorerAddressBarGrid" | "FileExplorerSearchBox") | ("FileExplorerTabControl", _) => return false,
+            ("NavigationBarControl" | "CommandBarControl_Wave1", _) => row = true,
+            _ => {}
+        }
+        h = e.parent;
+    }
+    row
+}
+
+fn is_control(ty: &str) -> bool {
+    let short = ty.rsplit('.').next().unwrap_or(ty);
+    short.ends_with("Button") || short.ends_with("TextBox") || short.ends_with("ComboBox") || short == "AutoSuggestBox" || short == "BreadcrumbBarItem"
+}
+
+// WinRT calls by vtable slot (from Microsoft.UI.Xaml.winmd; IInspectable takes slots 0-5).
+const IID_IUIELEMENT: GUID = GUID::from_u128(0xc3c01020_320c_5cf6_9d24_d396bbfa4d8b);
+const SLOT_ACTUAL_SIZE: usize = 108; // IUIElement::get_ActualSize(out Vector2)
+const SLOT_TRANSFORM_TO_VISUAL: usize = 217; // IUIElement::TransformToVisual(UIElement, out GeneralTransform)
+const SLOT_TRANSFORM_POINT: usize = 7; // IGeneralTransform::TransformPoint(Point, out Point)
+
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+struct PointF {
+    x: f32,
+    y: f32,
+}
+
+unsafe fn slot(object: *mut c_void, index: usize) -> usize {
+    *(*(object as *const *const usize)).add(index)
+}
+
+/// Rectangle of a XAML element in its root's coordinates (DIPs), or None
+/// when it has no size (collapsed, or not laid out).
+unsafe fn element_rect(diag: &IXamlDiagnostics, handle: InstanceHandle) -> Option<(f32, f32, f32, f32)> {
+    let mut inspectable = std::ptr::null_mut();
+    if diag.GetIInspectableFromHandle(handle, &mut inspectable).is_err() || inspectable.is_null() {
+        return None;
+    }
+    let inspectable = IUnknown::from_raw(inspectable);
+    let mut element = std::ptr::null_mut();
+    if inspectable.query(&IID_IUIELEMENT, &mut element).is_err() || element.is_null() {
+        return None;
+    }
+    let element = IUnknown::from_raw(element);
+    let raw = element.as_raw();
+
+    let get_size: unsafe extern "system" fn(*mut c_void, *mut PointF) -> HRESULT = std::mem::transmute(slot(raw, SLOT_ACTUAL_SIZE));
+    let mut size = PointF::default();
+    if get_size(raw, &mut size).is_err() || size.x <= 0.0 || size.y <= 0.0 {
+        return None;
+    }
+    let to_visual: unsafe extern "system" fn(*mut c_void, *mut c_void, *mut *mut c_void) -> HRESULT =
+        std::mem::transmute(slot(raw, SLOT_TRANSFORM_TO_VISUAL));
+    let mut transform = std::ptr::null_mut();
+    if to_visual(raw, std::ptr::null_mut(), &mut transform).is_err() || transform.is_null() {
+        return None;
+    }
+    let transform = IUnknown::from_raw(transform);
+    let point: unsafe extern "system" fn(*mut c_void, PointF, *mut PointF) -> HRESULT =
+        std::mem::transmute(slot(transform.as_raw(), SLOT_TRANSFORM_POINT));
+    let mut origin = PointF::default();
+    if point(transform.as_raw(), PointF::default(), &mut origin).is_err() {
+        return None;
+    }
+    Some((origin.x, origin.y, origin.x + size.x, origin.y + size.y))
+}
+
+/// Per UI thread: when the control rectangles were measured, and the rects.
+static CONTROL_RECTS: Mutex<Option<HashMap<u32, (std::time::Instant, Vec<(f32, f32, f32, f32)>)>>> = Mutex::new(None);
+
+/// Rectangles of this thread's visible controls, re-measured at most every 300 ms
+/// (WM_NCHITTEST comes with every mouse move).
+unsafe fn control_rects(diag: &IXamlDiagnostics) -> Vec<(f32, f32, f32, f32)> {
+    let tid = GetCurrentThreadId();
+    if let Some((when, rects)) = map(&mut CONTROL_RECTS.lock().unwrap()).get(&tid) {
+        if when.elapsed() < std::time::Duration::from_millis(300) {
+            return rects.clone();
+        }
+    }
+    let controls: Vec<InstanceHandle> = {
+        let mut guard = ELEMENTS.lock().unwrap();
+        let elements = map(&mut guard);
+        elements
+            .iter()
+            .filter(|(h, e)| e.thread == tid && is_control(&e.ty) && in_compact_row(elements, **h))
+            .map(|(h, _)| *h)
+            .collect()
+    };
+    let rects: Vec<_> = controls.into_iter().filter_map(|h| element_rect(diag, h).map(|r| (h, r))).collect();
+    let rects: Vec<_> = rects.into_iter().map(|(_, r)| r).collect();
+    map(&mut CONTROL_RECTS.lock().unwrap()).insert(tid, (std::time::Instant::now(), rects.clone()));
+    rects
+}
+
+/// Whether a XAML control lies under the screen point (x, y) in the header
+/// of the Explorer window that owns `scaffold`.
+unsafe fn control_at(scaffold: HWND, x: i32, y: i32) -> bool {
+    let tid = GetCurrentThreadId();
+    let Some(diag) = map(&mut THREADS.lock().unwrap()).get(&tid).map(|(_, _, d)| *d) else { return false };
+    let diag = std::mem::ManuallyDrop::new(IXamlDiagnostics::from_raw(diag as *mut c_void));
+    let root = GetAncestor(scaffold, GA_ROOT);
+    let Ok(bridge) = FindWindowExW(root, HWND::default(), w!("Microsoft.UI.Content.DesktopChildSiteBridge"), PCWSTR::null()) else {
+        return false;
+    };
+    let mut pt = POINT { x, y };
+    let _ = ScreenToClient(bridge, &mut pt);
+    let scale = GetDpiForWindow(bridge).max(96) as f32 / 96.0;
+    let (px, py) = (pt.x as f32 / scale, pt.y as f32 / scale);
+    control_rects(&diag).iter().any(|&(l, t, r, b)| px >= l && px < r && py >= t && py < b)
+}
+
+unsafe extern "system" fn scaffold_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM, id: usize, _: usize) -> LRESULT {
+    if msg == WM_NCHITTEST && ACTIVE.load(Ordering::Acquire) {
+        // Only the drag area is changed; caption buttons and borders keep Explorer's answer.
+        let answer = DefSubclassProc(hwnd, msg, wparam, lparam);
+        let x = (lparam.0 & 0xFFFF) as i16 as i32;
+        let y = ((lparam.0 >> 16) & 0xFFFF) as i16 as i32;
+        if answer.0 == HTCAPTION as isize && guard("scaffold hit test", false, || control_at(hwnd, x, y)) {
+            return LRESULT(HTTRANSPARENT as isize);
+        }
+        return answer;
+    }
+    if msg == WM_NCDESTROY {
+        let _ = RemoveWindowSubclass(hwnd, Some(scaffold_proc), id);
+    }
+    DefSubclassProc(hwnd, msg, wparam, lparam)
+}
+
+unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    if msg == WM_APP_STATE || (msg == WM_TIMER && wparam.0 == RELAYOUT_TIMER) {
+        guard("wndproc", (), || {
+            if msg == WM_TIMER {
+                let _ = KillTimer(hwnd, RELAYOUT_TIMER);
+            }
+            let tid = GetCurrentThreadId();
+            let entry = map(&mut THREADS.lock().unwrap()).get(&tid).map(|(_, v, d)| (*v, *d));
+            if let Some((v, d)) = entry {
+                let vts = std::mem::ManuallyDrop::new(IVisualTreeService2::from_raw(v as *mut c_void));
+                let diag = std::mem::ManuallyDrop::new(IXamlDiagnostics::from_raw(d as *mut c_void));
+                sync_thread(&vts, &diag, msg == WM_APP_STATE && wparam.0 == 1);
+                relayout();
+            }
+        });
+        return LRESULT(0);
+    }
+    DefWindowProcW(hwnd, msg, wparam, lparam)
+}
+
+fn this_module() -> HMODULE {
+    let mut module = HMODULE::default();
+    unsafe {
+        let _ = GetModuleHandleExW(
+            GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+            PCWSTR(wndproc as *const u16),
+            &mut module,
+        );
+    }
+    module
+}
+
+/// Registers the current UI thread on first sight: a message-only window to
+/// receive on/off messages, and a timer to relayout once the tree is in.
+unsafe fn ensure_thread(vts: &IVisualTreeService2, diag: &IXamlDiagnostics) {
+    let tid = GetCurrentThreadId();
+    if map(&mut THREADS.lock().unwrap()).contains_key(&tid) {
+        return;
+    }
+    static REGISTER: Once = Once::new();
+    let instance = this_module();
+    REGISTER.call_once(|| {
+        let class = WNDCLASSW {
+            lpfnWndProc: Some(wndproc),
+            hInstance: instance.into(),
+            lpszClassName: w!("aestoys.ExplorerCompact"),
+            ..Default::default()
+        };
+        RegisterClassW(&class);
+    });
+    let Ok(hwnd) = CreateWindowExW(
+        WINDOW_EX_STYLE(0),
+        w!("aestoys.ExplorerCompact"),
+        PCWSTR::null(),
+        WINDOW_STYLE(0),
+        0,
+        0,
+        0,
+        0,
+        HWND_MESSAGE,
+        None,
+        instance,
+        None,
+    ) else {
+        log("CreateWindowEx failed");
+        return;
+    };
+    map(&mut THREADS.lock().unwrap()).insert(tid, (hwnd.0 as isize, vts.clone().into_raw() as usize, diag.clone().into_raw() as usize));
+    SetTimer(hwnd, RELAYOUT_TIMER, 600, None);
+    log(&format!("watching UI thread {tid}"));
+}
+
+// ---------------------------------------------------------------------------
+// Watcher: visual tree changes for one UI thread
+// ---------------------------------------------------------------------------
+
+#[implement(IVisualTreeServiceCallback2)]
+struct Watcher {
+    vts: IVisualTreeService2,
+    diag: IXamlDiagnostics,
+    dump: bool,
+}
+
+impl IVisualTreeServiceCallback_Impl for Watcher_Impl {
+    unsafe fn OnVisualTreeChange(&self, relation: ParentChildRelation, element: VisualElement, mutation_type: i32) -> HRESULT {
+        guard("OnVisualTreeChange", S_OK, || {
+            let ty = bstr_to_string(element.Type);
+            let name = bstr_to_string(element.Name);
+            if self.dump {
+                let op = if mutation_type == MUTATION_ADD { "ADD" } else { "DEL" };
+                log(&format!("{op} h={} p={} type={ty} name={name}", element.Handle, relation.Parent));
+            }
+            if mutation_type == MUTATION_ADD {
+                ensure_thread(&self.vts, &self.diag);
+                let thread = GetCurrentThreadId();
+                map(&mut ELEMENTS.lock().unwrap()).insert(element.Handle, ElementInfo { ty, name, parent: relation.Parent, thread });
+                if ACTIVE.load(Ordering::Acquire) {
+                    apply_element(&self.vts, &self.diag, element.Handle);
+                }
+            } else {
+                map(&mut ELEMENTS.lock().unwrap()).remove(&element.Handle);
+                let gone = map(&mut APPLIED.lock().unwrap()).remove(&element.Handle);
+                if let Some(changes) = gone {
+                    ops::forget(changes);
+                }
+            }
+            S_OK
+        })
+    }
+}
+
+impl IVisualTreeServiceCallback2_Impl for Watcher_Impl {
+    unsafe fn OnElementStateChanged(&self, _element: InstanceHandle, _state: i32, _context: PCWSTR) -> HRESULT {
+        S_OK
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Tap: IObjectWithSite, receives the IXamlDiagnostics site
+// ---------------------------------------------------------------------------
+
+#[implement(IObjectWithSite)]
+struct Tap {
+    site: Mutex<Option<IUnknown>>,
+}
+
+struct SendPtr(*mut c_void);
+unsafe impl Send for SendPtr {}
+
+fn param<'a>(data: &'a str, key: &str) -> Option<&'a str> {
+    data.split(';').find_map(|kv| kv.strip_prefix(key)?.strip_prefix('='))
+}
+
+fn start_watching(site: &IUnknown) -> Result<()> {
+    let diag: IXamlDiagnostics = site.cast()?;
+    let vts: IVisualTreeService2 = site.cast()?;
+
+    let mut data: *mut u16 = std::ptr::null_mut();
+    let init = unsafe {
+        if diag.GetInitializationData(&mut data).is_ok() && !data.is_null() {
+            let s = bstr_to_string(data);
+            drop(windows::core::BSTR::from_raw(data));
+            s
+        } else {
+            String::new()
+        }
+    };
+    if let Some(dir) = param(&init, "data") {
+        let _ = DATA_DIR.set(dir.to_string());
+    }
+
+    // One watcher per UI thread: the dispatcher identifies the thread.
+    unsafe {
+        let mut dispatcher = std::ptr::null_mut();
+        if diag.GetDispatcher(&mut dispatcher).is_ok() && !dispatcher.is_null() {
+            let unknown: IUnknown = IUnknown::from_raw(dispatcher).cast()?;
+            let raw = unknown.as_raw() as usize;
+            let mut seen = DISPATCHERS.lock().unwrap();
+            if seen.contains(&raw) {
+                return Ok(());
+            }
+            seen.push(unknown.into_raw() as usize);
+        }
+    }
+
+    static FIRST: Once = Once::new();
+    FIRST.call_once(|| {
+        height::install(&init);
+        refresh_state();
+        start_state_thread();
+    });
+
+    let watcher: IVisualTreeServiceCallback2 = Watcher { vts: vts.clone(), diag: diag.clone(), dump: init.split(';').any(|p| p == "dump") }.into();
+    let cb: IVisualTreeServiceCallback = watcher.cast()?;
+    let cb_raw = SendPtr(cb.into_raw());
+    let vts_raw = SendPtr(vts.into_raw());
+
+    // Advising on the SetSite thread can hang in Advising::RunOnUIThread, so
+    // do it from a worker thread (as the Windhawk File Explorer Styler does).
+    std::thread::spawn(move || {
+        let (vts_raw, cb_raw) = (vts_raw, cb_raw);
+        guard("advise thread", (), || unsafe {
+            let vts = IVisualTreeService2::from_raw(vts_raw.0);
+            let hr = vts.AdviseVisualTreeChange(cb_raw.0);
+            if hr.is_err() {
+                log(&format!("AdviseVisualTreeChange {:#010x}", hr.0 as u32));
+            }
+            // The callback stays registered for the life of the process.
+            std::mem::forget(vts);
+        });
+    });
+    Ok(())
+}
+
+impl IObjectWithSite_Impl for Tap_Impl {
+    fn SetSite(&self, punksite: Option<&IUnknown>) -> Result<()> {
+        guard("SetSite", Err(E_UNEXPECTED.into()), || {
+            *self.site.lock().unwrap() = punksite.cloned();
+            match punksite {
+                Some(site) => start_watching(site).inspect_err(|e| log(&format!("start_watching failed: {e}"))),
+                None => Ok(()),
+            }
+        })
+    }
+
+    fn GetSite(&self, riid: *const GUID, ppvsite: *mut *mut c_void) -> Result<()> {
+        match &*self.site.lock().unwrap() {
+            Some(s) => unsafe { s.query(riid, ppvsite).ok() },
+            None => Err(E_FAIL.into()),
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Class factory and DLL exports
+// ---------------------------------------------------------------------------
+
+#[implement(IClassFactory)]
+struct Factory;
+
+impl IClassFactory_Impl for Factory_Impl {
+    fn CreateInstance(&self, _outer: Option<&IUnknown>, riid: *const GUID, ppv: *mut *mut c_void) -> Result<()> {
+        guard("CreateInstance", Err(E_UNEXPECTED.into()), || {
+            let tap: IObjectWithSite = Tap { site: Mutex::new(None) }.into();
+            unsafe { tap.query(riid, ppv).ok() }
+        })
+    }
+
+    fn LockServer(&self, _lock: BOOL) -> Result<()> {
+        Ok(())
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "system" fn DllGetClassObject(rclsid: *const GUID, riid: *const GUID, ppv: *mut *mut c_void) -> HRESULT {
+    guard("DllGetClassObject", E_UNEXPECTED, || {
+        if ppv.is_null() || rclsid.is_null() {
+            return E_POINTER;
+        }
+        *ppv = std::ptr::null_mut();
+        if *rclsid != CLSID_TAP {
+            return CLASS_E_CLASSNOTAVAILABLE;
+        }
+        let factory: IClassFactory = Factory.into();
+        factory.query(riid, ppv)
+    })
+}
+
+/// Never unload: callbacks registered with XAML point into this module.
+#[no_mangle]
+pub extern "system" fn DllCanUnloadNow() -> HRESULT {
+    S_FALSE
+}

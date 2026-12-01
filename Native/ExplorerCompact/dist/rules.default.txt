@@ -1,0 +1,23 @@
+; Explorer Compact layout. Selectors: Type, #Name, Type#Name, A>B (direct parent).
+@header-height 48
+
+; remove tabs, address bar, search
+FileExplorerTabControl       Visibility = Microsoft.UI.Xaml.Visibility : Collapsed
+#FileExplorerAddressBarGrid  Visibility = Microsoft.UI.Xaml.Visibility : Collapsed
+#FileExplorerSearchBox       Visibility = Microsoft.UI.Xaml.Visibility : Collapsed
+
+; one row: command bar joins the navigation row
+ScrollContentPresenter>Border>Grid  RowDefinitions[2].Height = Microsoft.UI.Xaml.GridLength : Auto
+CommandBarControl_Wave1      Grid.Row = Windows.Foundation.Int32 : 1
+CommandBarControl_Wave1      Margin = Microsoft.UI.Xaml.Thickness : 190,0,140,0
+CommandBarControl_Wave1      VerticalAlignment = Microsoft.UI.Xaml.VerticalAlignment : Center
+
+; centre the main command group
+#FileExplorerCommandBar      HorizontalAlignment = Microsoft.UI.Xaml.HorizontalAlignment : Center
+
+; one surface: no separate backgrounds for the two former rows
+#NavigationBarControlGrid            Background = Microsoft.UI.Xaml.Media.SolidColorBrush : Transparent
+CommandBarControl_Wave1>Grid         Background = Microsoft.UI.Xaml.Media.SolidColorBrush : Transparent
+CommandBarControl_Wave1>Grid         BorderThickness = Microsoft.UI.Xaml.Thickness : 0
+#FileExplorerCommandBar              Background = Microsoft.UI.Xaml.Media.SolidColorBrush : Transparent
+#FileExplorerSecondaryCommandBar     Background = Microsoft.UI.Xaml.Media.SolidColorBrush : Transparent

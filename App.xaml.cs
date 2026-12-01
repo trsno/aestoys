@@ -68,6 +68,7 @@ public partial class App : Application
     internal static Features.Clipboard.ClipboardHistory? Clips { get; private set; }
     internal static Features.Tools.WindowTransparency? Glass { get; private set; }
     internal static Features.Tools.EyeRest? Eyes { get; private set; }
+    internal static Features.Tools.CompactExplorer? CompactExplorer { get; private set; }
     private const string ClipboardEventName = @"Local\aestoys.clipboard";
     private const string DemoTrayMenuEventName = @"Local\aestoys.demo-traymenu";
     private const string DemoZonesEventName = @"Local\aestoys.demo-zones";
@@ -437,6 +438,12 @@ public partial class App : Application
         Glass?.ApplySettings();
         Eyes?.ApplySettings();
         try { Features.Tools.ExplorerAddons.Apply(Settings); } catch (Exception ex) { Log("explorer add-ons: " + ex.Message); }
+        try
+        {
+            if (Settings.Tools.CompactExplorer.Enabled) CompactExplorer ??= new Features.Tools.CompactExplorer();
+            CompactExplorer?.Apply(Settings.Tools.CompactExplorer.Enabled);
+        }
+        catch (Exception ex) { Log("compact explorer: " + ex.Message); }
         Features.Tools.LocksmithMenu.Apply(Settings.Tools.Locksmith.Enabled, Settings.Tools.Locksmith.ExtendedMenuOnly);
     }
 
@@ -536,11 +543,12 @@ public partial class App : Application
         Step("clipboard", () => Clips?.Dispose());
         Step("glass", () => Glass?.Dispose());
         Step("eyes", () => Eyes?.Dispose());
+        Step("compact explorer", () => CompactExplorer?.Dispose());
         Step("awake", () => Awake?.Dispose());
         Step("mouse hook", () => Mouse?.Dispose());
         Step("keyboard hook", () => Hook?.Dispose());
         AltTab = null; Desktops = null; Placement = null; Launcher = null; Hook = null;
-        OnTop = null; Awake = null; Mouse = null; Hotkeys = null; ColorPick = null; Ocr = null; Crop = null; Zones = null; Grab = null; Clips = null; Glass = null; Eyes = null;
+        OnTop = null; Awake = null; Mouse = null; Hotkeys = null; ColorPick = null; Ocr = null; Crop = null; Zones = null; Grab = null; Clips = null; Glass = null; Eyes = null; CompactExplorer = null;
     }
 
     protected override void OnExit(ExitEventArgs e)

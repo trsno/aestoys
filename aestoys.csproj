@@ -30,6 +30,10 @@
   <ItemGroup>
     <!-- Native DLL, loaded at run time from next to aestoys.exe (not bundled into the single file). -->
     <None Include="ThirdParty\VirtualDesktopAccessor\VirtualDesktopAccessor.dll" Link="VirtualDesktopAccessor.dll" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
+    <!-- Compact Explorer (experimental): built from Native\ExplorerCompact with its build.ps1. -->
+    <None Include="Native\ExplorerCompact\dist\explorer-compact.exe" Link="explorer-compact.exe" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
+    <None Include="Native\ExplorerCompact\dist\explorer_compact_tap.dll" Link="explorer_compact_tap.dll" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
+    <None Include="Native\ExplorerCompact\dist\rules.default.txt" Link="explorer-compact-rules.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
   </ItemGroup>
 
   <ItemGroup>
