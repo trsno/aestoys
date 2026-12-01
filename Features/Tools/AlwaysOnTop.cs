@@ -276,11 +276,7 @@ internal sealed class AlwaysOnTop : IDisposable
 
     private Color FrameColor()
     {
-        if (S.FrameUsesAccentColor)
-        {
-            var a = System.Windows.SystemParameters.WindowGlassColor;
-            return Color.FromArgb(a.R, a.G, a.B);
-        }
+        if (S.FrameUsesAccentColor) return Services.AccentColor.Get();
         try { return ColorTranslator.FromHtml(S.FrameColor.Length == 9 ? "#" + S.FrameColor[3..] : S.FrameColor); }
         catch { return Color.FromArgb(0x00, 0x58, 0xCC); }
     }

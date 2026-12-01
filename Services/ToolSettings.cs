@@ -29,7 +29,7 @@ public sealed class AlwaysOnTopSettings
     public int FrameThickness { get; set; } = 7;
     public string FrameColor { get; set; } = "#0058CC";
     public int FrameOpacity { get; set; } = 40;
-    public bool FrameUsesAccentColor { get; set; } = false;
+    public bool FrameUsesAccentColor { get; set; } = true;
     public bool RoundCorners { get; set; } = true;
     public bool Sound { get; set; } = true;
     public bool SkipInGameMode { get; set; } = true;

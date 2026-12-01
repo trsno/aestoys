@@ -86,6 +86,10 @@ internal sealed class DesktopIndicator : IDisposable
             g.Clear(Color.Transparent);
             using var dim = new SolidBrush(Color.FromArgb(0x80, 0, 0, 0));
             using var text = new SolidBrush(Color.White);
+            var accent = Services.AccentColor.Get();
+            using var current = new SolidBrush(Color.FromArgb(0xE6, accent));   // the desktop you're on
+            bool lightAccent = accent.R * 0.299 + accent.G * 0.587 + accent.B * 0.114 > 160;
+            using var currentText = new SolidBrush(lightAccent ? Color.FromArgb(28, 28, 28) : Color.White);
             using var font = new Font("Segoe UI", (float)(pane * 0.72), FontStyle.Bold, GraphicsUnit.Pixel);
             using var fmt = new StringFormat(StringFormatFlags.NoWrap) { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center };
             for (int i = 0; i < 4; i++)
@@ -93,8 +97,8 @@ internal sealed class DesktopIndicator : IDisposable
                 int px = i % 2 * (pane + gap), py = i / 2 * (pane + gap);
                 int d = first + i;
                 if (d >= count) { g.FillRectangle(dim, px, py, pane, pane); continue; }
-                if (d != idx) g.FillRectangle(dim, px, py, pane, pane);
-                g.DrawString((d + 1).ToString(), font, text, new RectangleF(px, py + pane * 0.04f, pane, pane), fmt);
+                g.FillRectangle(d == idx ? current : dim, px, py, pane, pane);
+                g.DrawString((d + 1).ToString(), font, d == idx ? currentText : text, new RectangleF(px, py + pane * 0.04f, pane, pane), fmt);
             }
         }
         _window.Update(bmp, x, y);

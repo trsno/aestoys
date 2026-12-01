@@ -429,8 +429,7 @@ internal sealed class FancyZones : IDisposable
         if (S.UseSystemTheme)
         {
             bool dark = Wpf.Ui.Appearance.ApplicationThemeManager.GetSystemTheme() != Wpf.Ui.Appearance.SystemTheme.Light;
-            var a = System.Windows.SystemParameters.WindowGlassColor;
-            var accent = Color.FromArgb(a.R, a.G, a.B);
+            var accent = Services.AccentColor.Get();
             return dark
                 ? (Color.FromArgb(32, 32, 32), Color.FromArgb(120, 120, 120), accent, Color.White)
                 : (Color.FromArgb(243, 243, 243), Color.FromArgb(160, 160, 160), accent, Color.Black);
