@@ -53,8 +53,9 @@ internal sealed class VBlankPacer
 
     // ---------------------------------------------------------------- pacer
 
-    private long _vblank;          // Stopwatch timestamp of the latest vblank
-    private int _count;            // vblanks seen since Start
+    /// <summary>The latest vblank, published as one object so its number and time always belong together.</summary>
+    private sealed record Sample(int Count, long At);
+    private Sample _latest = new(0, 0);
     private volatile bool _run;
     private volatile int _generation;
     private Thread? _thread;
@@ -62,28 +63,19 @@ internal sealed class VBlankPacer
     /// <summary>Length of one refresh of the paced monitor, in Stopwatch ticks.</summary>
     public long Period { get; private set; }
     /// <summary>True while vblanks are arriving; false before the first and after a failure.</summary>
-    public bool Active => _run && Volatile.Read(ref _count) > 0;
+    public bool Active => _run && Volatile.Read(ref _latest).Count > 0;
+    /// <summary>Stopwatch time of the first vblank after Start (0 before it).</summary>
+    public long FirstAt { get; private set; }
 
     /// <summary>The latest vblank: its number and when it happened.</summary>
-    public (int count, long at) Latest
-    {
-        get
-        {
-            // Written by one thread as (time, then count); re-read until both belong together.
-            while (true)
-            {
-                int c = Volatile.Read(ref _count);
-                long t = Interlocked.Read(ref _vblank);
-                if (Volatile.Read(ref _count) == c) return (c, t);
-            }
-        }
-    }
+    public (int count, long at) Latest { get { var l = Volatile.Read(ref _latest); return (l.Count, l.At); } }
 
     public void Start(IntPtr monitor, int refreshHz)
     {
         Stop();
         Period = Stopwatch.Frequency / Math.Max(1, refreshHz);
-        _count = 0;
+        Volatile.Write(ref _latest, new Sample(0, 0));
+        FirstAt = 0;
         _run = true;
         int gen = ++_generation;
         _thread = new Thread(() => Loop(monitor, gen)) { IsBackground = true, Name = "aestoys vblank", Priority = ThreadPriority.Highest };
@@ -103,12 +95,19 @@ internal sealed class VBlankPacer
         {
             var iid = typeof(IDXGIFactory).GUID;
             if (CreateDXGIFactory(ref iid, out var factory) < 0) return;
-            for (uint a = 0; output is null && factory.EnumAdapters(a, out var adapter) >= 0; a++)
-                for (uint o = 0; adapter.EnumOutputs(o, out var candidate) >= 0; o++)
+            try
+            {
+                for (uint a = 0; output is null && factory.EnumAdapters(a, out var adapter) >= 0; a++)
                 {
-                    if (candidate.GetDesc(out var desc) >= 0 && desc.Monitor == monitor) { output = candidate; break; }
-                    Marshal.ReleaseComObject(candidate);
+                    for (uint o = 0; adapter.EnumOutputs(o, out var candidate) >= 0; o++)
+                    {
+                        if (candidate.GetDesc(out var desc) >= 0 && desc.Monitor == monitor) { output = candidate; break; }
+                        Marshal.ReleaseComObject(candidate);
+                    }
+                    Marshal.ReleaseComObject(adapter);   // the output keeps what it needs
                 }
+            }
+            finally { Marshal.ReleaseComObject(factory); }
             if (output is null) return;
 
             int quick = 0;
@@ -120,8 +119,9 @@ internal sealed class VBlankPacer
                 // Returning at once again and again: no real vblanks (display off, remote session).
                 if (at - before < Period / 8) { if (++quick > 5) return; } else quick = 0;
                 if (gen != _generation) return;
-                Interlocked.Exchange(ref _vblank, at);
-                Interlocked.Increment(ref _count);
+                var last = _latest;
+                if (last.Count == 0) FirstAt = at;
+                Volatile.Write(ref _latest, new Sample(last.Count + 1, at));
             }
         }
         catch { }

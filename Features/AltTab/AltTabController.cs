@@ -142,6 +142,14 @@ internal sealed class AltTabController : IDisposable
 
         _showDelay.Stop();
         _showDelay.Start();
+        // Released after being idle: build it again during the show delay rather than after it
+        // (about 25 ms), at a priority below input so Tab presses are still handled first.
+        if (_settings.Coverflow.Enabled && _coverflow is null)
+            _dispatcher.BeginInvoke(DispatcherPriority.Input, () =>
+            {
+                if (_active && _coverflow is null && _settings.Coverflow.Enabled)
+                    new System.Windows.Interop.WindowInteropHelper((System.Windows.Window)(_coverflow = Wire(new CoverflowWindow()))).EnsureHandle();
+            });
     }
 
     /// <summary>Shows the switcher for a few seconds without any key input (aestoys.exe --demo).</summary>

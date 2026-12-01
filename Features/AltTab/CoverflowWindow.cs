@@ -708,7 +708,8 @@ internal sealed class CoverflowWindow : Window, ISwitcherView
         {
             Cloak(false);
             _note += " uncloak";
-            Perf.Log($"  on screen {Perf.Ms(_showStart):0.0} ms after ShowOn");
+            Perf.Log($"  on screen {Perf.Ms(_showStart):0.0} ms after ShowOn, " +
+                     (_pacer.Active ? $"paced since {(_pacer.FirstAt - _showStart) * 1000.0 / System.Diagnostics.Stopwatch.Frequency:0.0} ms" : "not paced yet"));
         }
     }
 
