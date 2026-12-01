@@ -216,7 +216,9 @@ public sealed class ToolsPage : Page
                     if (System.IO.File.Exists(Features.Tools.CompactExplorer.RulesPath))
                         System.Diagnostics.Process.Start("notepad.exe", $"\"{Features.Tools.CompactExplorer.RulesPath}\"");
                 }));
-                body.Children.Add(Note("Saving rules.txt updates open File Explorer windows right away."));                body.Children.Add(Note("aestoys changes File Explorer's own header from inside Explorer while aestoys runs; switching this off or quitting aestoys puts Explorer back. The header height needs Microsoft's public symbols for Windows.UI.FileExplorer.dll, downloaded once per Windows update. If they don't match, Explorer is left as it is."));
+                body.Children.Add(Note("Saving rules.txt updates open File Explorer windows right away."));
+                body.Children.Add(Switch("Hide Home in the navigation pane", () => T.CompactExplorer.HideHomeInNavigationPane, v => T.CompactExplorer.HideHomeInNavigationPane = v));
+                body.Children.Add(Note("Quick access pins move to the top of the navigation pane, and pinning or unpinning shows there right away. Explorer's main window process picks the change up when it restarts (or after signing out)."));                body.Children.Add(Note("aestoys changes File Explorer's own header from inside Explorer while aestoys runs; switching this off or quitting aestoys puts Explorer back. The header height needs Microsoft's public symbols for Windows.UI.FileExplorer.dll, downloaded once per Windows update. If they don't match, Explorer is left as it is."));
             });
         // Shown again, or changed from the tray menu while shown: show the current values.
         Loaded += (_, _) => { Sync(); App.SettingsChangedElsewhere += Sync; };

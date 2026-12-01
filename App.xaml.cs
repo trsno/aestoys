@@ -454,8 +454,7 @@ public partial class App : Application
     /// them in place wasn't reliable (the AHK version learned this). Once Explorer has settled, start
     /// a fresh copy and end this one without the normal COM cleanup, which Windows can kill with a
     /// fail-fast in combase.dll. Repeated broadcasts push the timer back.
-            // Hiding Home (an earlier option) kept new Quick access pins out of the navigation pane: undo it if it was applied.
-            Features.Tools.CompactExplorer.ApplyHomeInNavigationPane(false);
+            CompactExplorer?.ApplyHomeInNavigationPane(Settings.Tools.CompactExplorer.Enabled && Settings.Tools.CompactExplorer.HideHomeInNavigationPane);
     /// </summary>
     private void OnExplorerRestarted()
     {

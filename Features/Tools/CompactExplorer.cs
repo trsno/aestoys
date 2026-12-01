@@ -115,7 +115,11 @@ internal sealed class CompactExplorer : IDisposable
                 System.Threading.Thread.Sleep(50);
             }
             // Not yet: the show-time attempts (and their retries) take over.
-            System.Windows.Application.Current?.Dispatcher.BeginInvoke(() => _attached.Remove(pid));
+            System.Windows.Application.Current?.Dispatcher.BeginInvoke(() =>
+            {
+                _attached.Remove(pid);
+                if (_running) Enqueue(pid, TimeSpan.Zero);
+            });
         });
     }
 
@@ -131,7 +135,9 @@ internal sealed class CompactExplorer : IDisposable
     private void Flush()
     {
         var now = DateTime.UtcNow;
-        var due = _queue.Where(q => q.Due <= now).Select(q => q.Pid).Distinct().ToArray();
+        // Processes the window-created path has taken (or is attaching right now) are skipped: a second
+        // injection while the first add-on is still loading reconnects the window and undoes its layout.
+        var due = _queue.Where(q => q.Due <= now && !_attached.Contains(q.Pid)).Select(q => q.Pid).Distinct().ToArray();
         _queue.RemoveAll(q => q.Due <= now);
         if (_queue.Count == 0) _timer.Stop();
         if (due.Length == 0 || !File.Exists(Injector)) return;
@@ -184,9 +190,15 @@ internal sealed class CompactExplorer : IDisposable
 
     /// <summary>Shows or hides Home in File Explorer's navigation pane, the per-user way Windows offers
     /// (System.IsPinnedToNameSpaceTree on Home's class). Home stays a working folder, so Quick access
-    /// pinning is unaffected. The value found before hiding is kept and put back when shown again.
-    /// Separate Explorer windows pick it up at once; Explorer's main process at its next restart.</summary>
-    public static void ApplyHomeInNavigationPane(bool hide)
+    /// pinning is unaffected (see WatchPins). The value found before hiding is kept and put back when
+    /// shown again. Separate Explorer windows pick it up at once; Explorer's main process at its next restart.</summary>
+    public void ApplyHomeInNavigationPane(bool hide)
+    {
+        SetHomeHidden(hide);
+        WatchPins(hide);
+    }
+
+    private static void SetHomeHidden(bool hide)
     {
         try
         {
@@ -215,12 +227,93 @@ internal sealed class CompactExplorer : IDisposable
         catch (Exception e) { App.Log("compact explorer: Home in navigation pane: " + e.Message); }
     }
 
+    // With Home hidden, the pinned folders are listed at the top of the navigation pane, and Explorer
+    // doesn't refresh that list when something is pinned or unpinned (with Home shown, Home's own
+    // list refreshes itself). Windows keeps the pins in this jump list file; when it changes and the
+    // set of pinned folders differs, tell Explorer the desktop (the pane's root) changed: it then
+    // rebuilds the list in every open window.
+    private static string PinsFile => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
+        @"Microsoft\Windows\Recent\AutomaticDestinations\f01b4d95cf55d32a.automaticDestinations-ms");
+    private FileSystemWatcher? _pinWatcher;
+    private System.Threading.Timer? _pinDebounce;
+    private string _pins = "";
+
+    private void WatchPins(bool on)
+    {
+        if (on == (_pinWatcher is not null)) return;
+        if (!on)
+        {
+            _pinWatcher!.Dispose(); _pinWatcher = null;
+            _pinDebounce?.Dispose(); _pinDebounce = null;
+            return;
+        }
+        try
+        {
+            _pins = PinnedFolders();
+            _pinDebounce = new System.Threading.Timer(_ => CheckPins());
+            _pinWatcher = new FileSystemWatcher(Path.GetDirectoryName(PinsFile)!, Path.GetFileName(PinsFile))
+            {
+                NotifyFilter = NotifyFilters.LastWrite | NotifyFilters.Size | NotifyFilters.FileName,
+            };
+            FileSystemEventHandler changed = (_, _) => _pinDebounce?.Change(300, System.Threading.Timeout.Infinite);
+            _pinWatcher.Changed += changed;
+            _pinWatcher.Created += changed;
+            _pinWatcher.Renamed += (s, e) => changed(s, e);
+            _pinWatcher.EnableRaisingEvents = true;
+        }
+        catch (Exception e) { App.Log("compact explorer: can't watch Quick access pins: " + e.Message); }
+    }
+
+    private void CheckPins()
+    {
+        try
+        {
+            string now = PinnedFolders();
+            if (now == _pins) return; // only a recent-items update
+            _pins = now;
+            IntPtr desktop = IntPtr.Zero;
+            if (SHGetKnownFolderIDList(new Guid("B4BFCC3A-DB2C-424C-B029-7FE99A87C641"), 0, IntPtr.Zero, out desktop) == 0)
+            {
+                SHChangeNotify(0x00001000 /* SHCNE_UPDATEDIR */, 0 /* SHCNF_IDLIST */, desktop, IntPtr.Zero);
+                System.Runtime.InteropServices.Marshal.FreeCoTaskMem(desktop);
+            }
+        }
+        catch (Exception e) { App.Log("compact explorer: Quick access refresh: " + e.Message); }
+    }
+
+    /// <summary>The pinned Quick access folders, in order (read through the shell on an STA thread).</summary>
+    private static string PinnedFolders()
+    {
+        string result = "";
+        var t = new System.Threading.Thread(() =>
+        {
+            try
+            {
+                var type = Type.GetTypeFromProgID("Shell.Application");
+                if (type is null) return;
+                dynamic shell = Activator.CreateInstance(type)!;
+                dynamic folder = shell.Namespace("shell:::{679f85cb-0220-4080-b29b-5540cc05aab6}");
+                var paths = new List<string>();
+                foreach (dynamic item in folder.Items()) paths.Add((string)item.Path);
+                result = string.Join("|", paths);
+            }
+            catch { }
+        });
+        t.SetApartmentState(System.Threading.ApartmentState.STA);
+        t.Start();
+        t.Join(5000);
+        return result;
+    }
+
     [System.Runtime.InteropServices.DllImport("shell32.dll")]
     private static extern void SHChangeNotify(int eventId, uint flags, IntPtr item1, IntPtr item2);
+    [System.Runtime.InteropServices.DllImport("shell32.dll")]
+    private static extern int SHGetKnownFolderIDList([System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.LPStruct)] Guid id, uint flags, IntPtr token, out IntPtr pidl);
 
     public void Dispose()
     {
         // Explorer goes back to stock when aestoys isn't running.
         if (_running) Apply(false);
+        WatchPins(false);
     }
 }
