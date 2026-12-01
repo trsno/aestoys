@@ -28,16 +28,29 @@ internal sealed class ClipItem : INotifyPropertyChanged
     private ImageSource? _thumb;
     private bool _thumbTried;
 
-    public ClipItem(ClipRow row, int index, ClipboardStore store)
+    public ClipItem(ClipRow row, int index, ClipboardStore store, int lines = 1)
     {
         _store = store;
         Row = row;
         Number = index < 10 ? ((index + 1) % 10).ToString() : "";
-        string t = row.Text.Replace("\r\n", "\n").Replace('\r', '\n').Replace('\t', ' ');
-        string first = t.TrimStart('\n', ' ').Split('\n')[0];
-        if (first.Length > 300) first = first[..300];
-        int more = t.Count(c => c == '\n');
-        Text = row.IsImage && !row.IsFiles && (row.Text is "CF_DIB" or "PNG" or "") ? "Image" : first + (more > 0 && t.Trim().Contains('\n') ? "  …" : "");
+        Text = row.IsImage && !row.IsFiles && (row.Text is "CF_DIB" or "PNG" or "") ? "Image" : Preview(row.Text, Math.Clamp(lines, 1, 10));
+    }
+
+    /// <summary>The first <paramref name="lines"/> non-empty lines (each cut at 300 characters), with "  …" if there is more.</summary>
+    private static string Preview(string text, int lines)
+    {
+        // Only the start matters: a clip can be megabytes of text.
+        bool more = text.Length > 20000;
+        string t = (more ? text[..20000] : text).Replace("\r\n", "\n").Replace('\r', '\n').Replace('\t', ' ');
+        var shown = new List<string>(lines);
+        foreach (var l in t.Split('\n'))
+        {
+            if (l.Trim().Length == 0) continue;   // blank lines would waste the few lines shown
+            if (shown.Count == lines) { more = true; break; }
+            shown.Add(l.Length > 300 ? l[..300] : l);
+        }
+        string s = string.Join("\n", shown);
+        return more ? s + "  …" : s;
     }
 
     public ClipRow Row { get; }
@@ -277,11 +290,12 @@ internal sealed class QuickPasteWindow : FluentWindow
         string q = _search.Text;
         var store = _history.Store;
         int limit = Math.Max(100, _settings.Tools.Clipboard.MaxEntries + 200);
-        List<ClipRow> rows;
-        try { rows = await Task.Run(() => store.List(q, limit)); }
+        int lines = _settings.Tools.Clipboard.PreviewLines;
+        List<ClipItem> items;   // built off the UI thread too: that's where the text is cut down
+        try { items = await Task.Run(() => store.List(q, limit).Select((r, i) => new ClipItem(r, i, store, lines)).ToList()); }
         catch (Exception e) { App.Log("clipboard list: " + e.Message); return; }
         if (version != _loadVersion) return;
-        _list.ItemsSource = rows.Select((r, i) => new ClipItem(r, i, store)).ToList();
+        _list.ItemsSource = items;
         if (_list.Items.Count > 0) { _list.SelectedIndex = 0; _list.ScrollIntoView(_list.Items[0]); }
     }
 

@@ -130,6 +130,7 @@ public sealed class ToolsPage : Page
                     Changed(() => T.Clipboard.MaxEntries = sizes[v]);
                 };
                 body.Children.Add(Row("Clips to keep (pinned ones are always kept)", keep));
+                body.Children.Add(Slider("Lines of text shown per clip", 1, 10, () => T.Clipboard.PreviewLines, v => T.Clipboard.PreviewLines = v, "lines"));
                 body.Children.Add(Note("Copies that password managers mark as private aren't saved."));
             });
 
@@ -330,7 +331,7 @@ public sealed class ToolsPage : Page
 
     private UIElement Slider(string label, int min, int max, Func<int> get, Action<int> set, string unit)
     {
-        var value = new TextBlock { Width = 48, TextAlignment = TextAlignment.Right, VerticalAlignment = VerticalAlignment.Center, Text = $"{get()} {unit}" };
+        var value = new TextBlock { Width = 60, TextAlignment = TextAlignment.Right, VerticalAlignment = VerticalAlignment.Center, Text = $"{get()} {unit}" };
         value.SetResourceReference(TextBlock.ForegroundProperty, "TextFillColorSecondaryBrush");
         var s = new System.Windows.Controls.Slider { Minimum = min, Maximum = max, Value = get(), Width = 220, IsSnapToTickEnabled = true, TickFrequency = 1, VerticalAlignment = VerticalAlignment.Center };
         s.ValueChanged += (_, e) => { value.Text = $"{(int)e.NewValue} {unit}"; ChangedSoon(() => set((int)e.NewValue)); };
