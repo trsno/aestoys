@@ -13,7 +13,10 @@ internal class LayeredWindow : Forms.NativeWindow, IDisposable
 {
     private const int WS_POPUP = unchecked((int)0x80000000);
     private const int WS_EX_LAYERED = 0x80000, WS_EX_TRANSPARENT = 0x20, WS_EX_NOACTIVATE = 0x08000000, WS_EX_TOOLWINDOW = 0x80, WS_EX_TOPMOST = 0x8;
-    private const int WM_MOUSEACTIVATE = 0x21, MA_NOACTIVATE = 3;
+    private const int WM_MOUSEACTIVATE = 0x21, MA_NOACTIVATE = 3, WM_SETCURSOR = 0x20;
+    private static readonly IntPtr Arrow = LoadCursor(IntPtr.Zero, (IntPtr)32512 /* IDC_ARROW */);
+    [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern IntPtr LoadCursor(IntPtr hInstance, IntPtr name);
+    [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern IntPtr SetCursor(IntPtr cursor);
 
     public event Action<int, int, int>? Message; // msg, x, y (client coords) for mouse messages
 
@@ -80,6 +83,9 @@ internal class LayeredWindow : Forms.NativeWindow, IDisposable
     protected override void WndProc(ref Forms.Message m)
     {
         if (m.Msg == WM_MOUSEACTIVATE) { m.Result = (IntPtr)MA_NOACTIVATE; return; }
+        // Always the normal arrow over these windows (the launcher bar especially): otherwise the
+        // cursor of whatever was under the mouse before (text beam, resize arrows) can stay.
+        if (m.Msg == WM_SETCURSOR) { SetCursor(Arrow); m.Result = (IntPtr)1; return; }
         if (m.Msg is >= 0x200 and <= 0x20E)
         {
             long lp = m.LParam.ToInt64();
