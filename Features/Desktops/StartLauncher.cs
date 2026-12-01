@@ -85,14 +85,31 @@ internal sealed class StartLauncher : IDisposable
         }
         catch (Exception e) { App.Log("launcher: " + e.Message); }
         _items = items;
+        foreach (var b in _icons) b?.Dispose();
         _icons = new List<Bitmap?>(new Bitmap?[items.Count]);
     }
 
+    private int _iconGen;
+
+    /// <summary>
+    /// Loads the icons in the background (the first time, or after a change, that starts the icon
+    /// helper, which can take seconds); the bar is drawn again with them once they are ready.
+    /// </summary>
     private void LoadIcons(int px)
     {
-        foreach (var b in _icons) b?.Dispose();
-        _icons = LoadCachedIcons(_items.Select(i => i.IconSource).ToList(), px);
-        _iconPx = px;
+        _iconPx = px;   // don't start a second load for the same size
+        int gen = ++_iconGen;
+        var items = _items;
+        var sources = items.Select(i => i.IconSource).ToList();
+        var ui = Dispatcher.CurrentDispatcher;
+        System.Threading.Tasks.Task.Run(() => LoadCachedIcons(sources, px)).ContinueWith(t => ui.BeginInvoke(() =>
+        {
+            if (t.IsFaulted) { App.Log("launcher icons: " + t.Exception?.GetBaseException().Message); return; }
+            if (gen != _iconGen || !ReferenceEquals(items, _items)) { foreach (var b in t.Result) b?.Dispose(); return; }   // outdated
+            foreach (var b in _icons) b?.Dispose();
+            _icons = t.Result;
+            if (_shown && _geo is { } g) Draw(g);
+        }));
     }
 
     // ---------------------------------------------------------------- icon helper process
