@@ -416,8 +416,7 @@ internal sealed class TextExtractor : IDisposable
 
         private void Down(Forms.MouseButtons button, Point at)
         {
-            if (button == Forms.MouseButtons.Right) { Canceled?.Invoke(); return; }
-            if (button != Forms.MouseButtons.Left) return;
+            if (button != Forms.MouseButtons.Left) return;   // right cancels on release (below), so its release can't reach the app underneath
             _dragging = true;
             _start = at;
             var old = Dirty();
@@ -440,6 +439,7 @@ internal sealed class TextExtractor : IDisposable
 
         private void Up(Forms.MouseButtons button)
         {
+            if (button == Forms.MouseButtons.Right) { Canceled?.Invoke(); return; }
             if (button != Forms.MouseButtons.Left || !_dragging) return;
             _dragging = false;
             if (_sel.Width < 4 || _sel.Height < 4) { var old = Dirty(); _sel = Rectangle.Empty; Repaint(old); return; }   // a click: keep selecting

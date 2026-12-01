@@ -33,6 +33,7 @@ internal sealed class ColorPicker : IDisposable
     private Color _color;
     private Native.POINT _last = new() { X = int.MinValue };
     private ColorEditorWindow? _editor;
+    private bool _editorWasOpen;
 
     private ColorPickerSettings S => _settings.Tools.ColorPicker;
 
@@ -56,6 +57,7 @@ internal sealed class ColorPicker : IDisposable
     public void StartPicking()
     {
         if (_picking) return;
+        _editorWasOpen = _editor?.IsVisible == true;
         _editor?.Hide();
         _panel ??= new LayeredWindow(clickThrough: true);
         _zoom = 0;
@@ -70,6 +72,8 @@ internal sealed class ColorPicker : IDisposable
         _picking = false;
         _timer.Stop();
         _panel?.Hide();
+        // Picking from the editor's "Pick a colour": bring it back, showing the picked colour.
+        if (_editorWasOpen && _editor is not null) { _editorWasOpen = false; _editor.Refresh(); _editor.Show(); _editor.Activate(); }
     }
 
     // ------------------------------------------------------------------ input (hook threads)
@@ -96,14 +100,20 @@ internal sealed class ColorPicker : IDisposable
         return false;
     }
 
+    private MouseHook.HeldButtons _held;   // hook thread: buttons whose press we swallowed
+
     private bool OnMouse(int msg, Native.POINT pt, int wheel, bool injected)
     {
-        if (!_picking || injected) return false;
+        if (injected) return false;
+        // The click ends picking before its release arrives; swallow that release too, or the app
+        // under the cursor gets a lone button-up (a right-click cancel would open its context menu).
+        if (_held.TakeRelease(msg)) return true;
+        if (!_picking) return false;
         switch (msg)
         {
-            case MouseHook.WM_LBUTTONDOWN: _ui.BeginInvoke(() => Click(S.PrimaryClick)); return true;
-            case MouseHook.WM_MBUTTONDOWN: _ui.BeginInvoke(() => Click(S.MiddleClick)); return true;
-            case MouseHook.WM_RBUTTONDOWN: _ui.BeginInvoke(() => Click(S.SecondaryClick)); return true;
+            case MouseHook.WM_LBUTTONDOWN: _held.Press(msg); _ui.BeginInvoke(() => Click(S.PrimaryClick)); return true;
+            case MouseHook.WM_MBUTTONDOWN: _held.Press(msg); _ui.BeginInvoke(() => Click(S.MiddleClick)); return true;
+            case MouseHook.WM_RBUTTONDOWN: _held.Press(msg); _ui.BeginInvoke(() => Click(S.SecondaryClick)); return true;
             case MouseHook.WM_LBUTTONUP or MouseHook.WM_MBUTTONUP or MouseHook.WM_RBUTTONUP: return true;
             case MouseHook.WM_MOUSEWHEEL:
                 _ui.BeginInvoke(() => { _zoom = Math.Clamp(_zoom + (wheel > 0 ? 1 : -1), 0, 4); Track(true); });
@@ -117,17 +127,10 @@ internal sealed class ColorPicker : IDisposable
         if (!_picking) return;
         Track(true);
         var c = _color;
+        // Pick before Stop: Stop brings back an editor that was open, which should show this colour.
+        if (action is ColorPickerClick.PickColorAndClose or ColorPickerClick.PickColorThenEditor) Pick(c);
         Stop();
-        switch (action)
-        {
-            case ColorPickerClick.PickColorAndClose:
-                Pick(c);
-                break;
-            case ColorPickerClick.PickColorThenEditor:
-                Pick(c);
-                OpenEditor();
-                break;
-        }
+        if (action == ColorPickerClick.PickColorThenEditor) OpenEditor();
     }
 
     private void Pick(Color c)

@@ -71,10 +71,16 @@ internal sealed class CropAndLock : IDisposable
         return true;
     }
 
+    private MouseHook.HeldButtons _held;   // hook thread: buttons whose press we swallowed
+
     private bool OnMouse(int msg, Native.POINT pt, int wheel, bool injected)
     {
-        if (!_selecting || injected) return false;
+        if (injected) return false;
+        // Cancel (right) ends selecting before its release arrives: swallow that release too.
+        if (_held.TakeRelease(msg)) return true;
+        if (!_selecting) return false;
         var p = new Point(pt.X, pt.Y);
+        if (msg is MouseHook.WM_RBUTTONDOWN or MouseHook.WM_MBUTTONDOWN) _held.Press(msg);
         switch (msg)
         {
             case MouseHook.WM_LBUTTONDOWN:

@@ -21,6 +21,26 @@ internal sealed class MouseHook : IDisposable
     public const int WM_MOUSEMOVE = 0x200, WM_LBUTTONDOWN = 0x201, WM_LBUTTONUP = 0x202, WM_RBUTTONDOWN = 0x204, WM_RBUTTONUP = 0x205,
                      WM_MBUTTONDOWN = 0x207, WM_MBUTTONUP = 0x208, WM_MOUSEWHEEL = 0x20A;
 
+    /// <summary>
+    /// For a handler that swallows a button press and then stops listening (a tool that ends on
+    /// that click): remembers the press so the matching release is swallowed too, instead of
+    /// reaching the window underneath as a lone button-up. Use from the hook thread only.
+    /// </summary>
+    public struct HeldButtons
+    {
+        private int _mask;
+        public void Press(int downMsg) => _mask |= Bit(downMsg);
+        /// <summary>True (and forgotten) if <paramref name="msg"/> releases a button pressed with <see cref="Press"/>.</summary>
+        public bool TakeRelease(int msg)
+        {
+            int down = msg switch { WM_LBUTTONUP => WM_LBUTTONDOWN, WM_RBUTTONUP => WM_RBUTTONDOWN, WM_MBUTTONUP => WM_MBUTTONDOWN, _ => 0 };
+            if (down == 0 || (_mask & Bit(down)) == 0) return false;
+            _mask &= ~Bit(down);
+            return true;
+        }
+        private static int Bit(int downMsg) => downMsg switch { WM_LBUTTONDOWN => 1, WM_RBUTTONDOWN => 2, WM_MBUTTONDOWN => 4, _ => 0 };
+    }
+
     private readonly LowLevelMouseProc _proc;
     private volatile MouseHandler[] _handlers = Array.Empty<MouseHandler>();
     private readonly Thread _thread;
