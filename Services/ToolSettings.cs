@@ -249,4 +249,6 @@ public sealed class ToolsSettings
 public sealed class CompactExplorerSettings
 {
     public bool Enabled { get; set; } = false;
+    /// <summary>Takes Home out of the navigation pane (Home itself and Quick access pins keep working).</summary>
+    public bool HideHomeInNavigationPane { get; set; } = true;
 }

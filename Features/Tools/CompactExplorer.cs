@@ -140,6 +140,46 @@ internal sealed class CompactExplorer : IDisposable
         catch (Exception e) { App.Log("compact explorer: injector failed: " + e.Message); return false; }
     }
 
+    private const string HomeKey = @"Software\Classes\CLSID\{f874310e-b6b7-47dc-bc84-b9e6b38f5903}";
+    private const string PinnedValue = "System.IsPinnedToNameSpaceTree";
+    private static string HomeOriginalPath => Path.Combine(DataDir, "home-nav-original");
+
+    /// <summary>Shows or hides Home in File Explorer's navigation pane, the per-user way Windows offers
+    /// (System.IsPinnedToNameSpaceTree on Home's class). Home stays a working folder, so Quick access
+    /// pinning is unaffected. The value found before hiding is kept and put back when shown again.
+    /// Separate Explorer windows pick it up at once; Explorer's main process at its next restart.</summary>
+    public static void ApplyHomeInNavigationPane(bool hide)
+    {
+        try
+        {
+            using var key = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(HomeKey);
+            object? current = key.GetValue(PinnedValue);
+            if (hide)
+            {
+                if (File.Exists(HomeOriginalPath) && current is int c0 && c0 == 0) return;
+                if (!File.Exists(HomeOriginalPath))
+                {
+                    Directory.CreateDirectory(DataDir);
+                    File.WriteAllText(HomeOriginalPath, current is int c ? c.ToString() : "none");
+                }
+                key.SetValue(PinnedValue, 0, Microsoft.Win32.RegistryValueKind.DWord);
+            }
+            else
+            {
+                if (!File.Exists(HomeOriginalPath)) return;
+                string original = File.ReadAllText(HomeOriginalPath).Trim();
+                if (int.TryParse(original, out int v)) key.SetValue(PinnedValue, v, Microsoft.Win32.RegistryValueKind.DWord);
+                else key.DeleteValue(PinnedValue, false);
+                File.Delete(HomeOriginalPath);
+            }
+            SHChangeNotify(0x08000000 /* SHCNE_ASSOCCHANGED */, 0, IntPtr.Zero, IntPtr.Zero);
+        }
+        catch (Exception e) { App.Log("compact explorer: Home in navigation pane: " + e.Message); }
+    }
+
+    [System.Runtime.InteropServices.DllImport("shell32.dll")]
+    private static extern void SHChangeNotify(int eventId, uint flags, IntPtr item1, IntPtr item2);
+
     public void Dispose()
     {
         // Explorer goes back to stock when aestoys isn't running.
