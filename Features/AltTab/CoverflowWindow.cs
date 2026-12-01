@@ -210,6 +210,19 @@ internal sealed class CoverflowWindow : Window, ISwitcherView
         if (!reopen) Show();
         LogState("after Show");
         if (!reopen) { _light = ChooseLight(); _stutters = 0; }
+        _paceHz = FrameStats.RefreshRate(monitor);
+        bool pace = !System.IO.File.Exists(System.IO.Path.Combine(AppSettings.Dir, "no-pacing"));
+        if (pace) _pacer.Start(monitor, _paceHz); else _pacer.Stop();
+        _pacedCount = 0; _paceOn = _paceMissed = _paceLate = 0;
+        // Above 100 Hz the integrated GPU can't draw the full-screen 3D scene every refresh, so it
+        // alternated between full and half rate; every second refresh is steady instead.
+        _paceDiv = _paceHz > 100 ? 2 : 1;
+        if (!reopen && FrameStats.Wanted)
+        {
+            int hz = _paceHz;
+            int clockHz = FrameStats.RefreshRate(Native.MonitorFromPoint(default, 1 /* MONITOR_DEFAULTTOPRIMARY */));
+            (_stats ??= new FrameStats(Dispatcher)).Start($"{mon.Width}x{mon.Height} @ {hz} Hz{(_light ? " light" : "")}", 1000.0 / Math.Max(1, clockHz));
+        }
         ApplyEffects();
         Native.SetWindowPos(_hwnd, IntPtr.Zero, mon.Left, mon.Top, mon.Width, mon.Height, Native.SWP_NOZORDER | Native.SWP_NOACTIVATE);
         double dip = VisualTreeHelper.GetDpi(this).PixelsPerDip;
@@ -320,6 +333,8 @@ internal sealed class CoverflowWindow : Window, ISwitcherView
             Perf.Log($"  {_stutters} stutters at full quality: light effects for the next {StutterHoldMs / 1000} s");
         }
         _stutters = 0;
+        _stats?.Stop(_pacer.Active ? $", paced to {_paceHz / _paceDiv} Hz: {_paceOn} on time, {_paceMissed} refreshes missed, {_paceLate} late" : ", not paced");
+        _pacer.Stop();
         _session++;
         StopAnimation();
         FlushFrameStats();
@@ -648,6 +663,8 @@ internal sealed class CoverflowWindow : Window, ISwitcherView
         if (!_animating) return;
         _animating = false;
         _lastFrame = 0;
+        _stats?.Pause();
+        _pacedCount = 0;   // refreshes while nothing moves aren't missed ones
         CompositionTarget.Rendering -= OnFrame;
     }
 
@@ -655,12 +672,22 @@ internal sealed class CoverflowWindow : Window, ISwitcherView
     {
         // Rendering can fire several times for one frame (e.g. right after a layout); only real
         // frames count, or the window is uncloaked before its first picture is on screen.
+        // When paced, WPF's frame time stops advancing while nothing changes, so those repeated
+        // calls still have to look for a new refresh of the monitor (once the window is on screen).
+        bool fresh = true;
         if (e is RenderingEventArgs r)
         {
-            if (r.RenderingTime == _lastRenderingTime) return;
-            _lastRenderingTime = r.RenderingTime;
+            if (r.RenderingTime == _lastRenderingTime) fresh = false;
+            else { _lastRenderingTime = r.RenderingTime; _stats?.Frame(r.RenderingTime); }
         }
+        if (!fresh && !(_pacer.Active && _uncloakIn == 0)) return;
         long now = Perf.Now;
+        if (fresh) FrameBookkeeping(now);
+        ActOnFrame(now);
+    }
+
+    private void FrameBookkeeping(long now)
+    {
         if (_lastFrame != 0)
         {
             double dt = (now - _lastFrame) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
@@ -683,6 +710,28 @@ internal sealed class CoverflowWindow : Window, ISwitcherView
             _note += " uncloak";
             Perf.Log($"  on screen {Perf.Ms(_showStart):0.0} ms after ShowOn");
         }
+    }
+
+    private void ActOnFrame(long now)
+    {
+        // Pacing: move only once the monitor the switcher is on has started a new refresh, to where
+        // things should be when that frame is shown (see VBlankPacer). Between those, nothing changes
+        // and WPF draws nothing.
+        long animNow = now;
+        if (_pacer.Active)
+        {
+            var (vblanks, at) = _pacer.Latest;
+            int count = vblanks / _paceDiv;
+            if (count == _pacedCount) return;
+            if (_pacedCount != 0)
+            {
+                int d = count - _pacedCount;
+                if (d == 1) _paceOn++; else _paceMissed += d - 1;
+                if (now - at > _pacer.Period / 2) _paceLate++;
+            }
+            _pacedCount = count;
+            animNow = at + _pacer.Period;
+        }
 
         // New snapshots wait until the windows stop moving (an upload of a few MB can stall a frame
         // by 50-80 ms on integrated graphics, which shows as a hitch mid-animation), then go in
@@ -696,14 +745,17 @@ internal sealed class CoverflowWindow : Window, ISwitcherView
         }
 
         // The opening animation starts once the window is actually on screen.
-        if (_animStart == 0 && _uncloakIn == 0) _animStart = now;
-        bool done = Apply(_animStart == 0 ? 0 : System.Diagnostics.Stopwatch.GetElapsedTime(_animStart).TotalSeconds);
+        if (_animStart == 0 && _uncloakIn == 0) _animStart = animNow;
+        bool done = Apply(_animStart == 0 ? 0 : Math.Max(0, animNow - _animStart) / (double)System.Diagnostics.Stopwatch.Frequency);
         _settled = done && _uncloakIn == 0;
         if (done && _uncloakIn == 0 && _textures.Count == 0) StopAnimation();
     }
 
     private readonly Queue<(Node node, BitmapSource bmp)> _textures = new();
     private int _uncloakIn;
+    private FrameStats? _stats;
+    private readonly VBlankPacer _pacer = new();
+    private int _paceHz, _paceDiv = 1, _pacedCount, _paceOn, _paceMissed, _paceLate;
     private bool _settled;
     private TimeSpan _lastRenderingTime;
 
