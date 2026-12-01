@@ -88,6 +88,35 @@ internal sealed class FancyZones : IDisposable
             return true;
         }, IntPtr.Zero);
         _monitors = list;
+        PublishSnapshot();
+    }
+
+    // ------------------------------------------------------------------ hook-thread snapshot
+
+    /// <summary>
+    /// What the Win+Left/Right check needs, copied on the UI thread: that check runs on the keyboard
+    /// hook thread, where reading the live settings (changed by the editor) or enumerating monitors
+    /// could throw or stall the hook. Rebuilt when monitors, settings or layouts change.
+    /// </summary>
+    private sealed record Snapshot(HashSet<IntPtr> Known, HashSet<IntPtr> WithZones, string Excluded);
+    private volatile Snapshot _snapshot = new(new(), new(), "");
+
+    internal void PublishSnapshot()
+    {
+        var with = new HashSet<IntPtr>();
+        foreach (var m in _monitors) if (LayoutFor(m) is { Zones.Count: > 0 }) with.Add(m.Handle);
+        _snapshot = new Snapshot(_monitors.Select(m => m.Handle).ToHashSet(), with, S.ExcludedApps ?? "");
+    }
+
+    /// <summary>Hook thread: is the foreground window one Win+Left/Right should move between zones?</summary>
+    private bool ForegroundHasZonesSnapshot()
+    {
+        var snap = _snapshot;
+        IntPtr fg = Native.GetForegroundWindow();
+        if (fg == IntPtr.Zero) return false;
+        IntPtr mon = MonitorFromWindow(fg, 2);
+        if (!snap.Known.Contains(mon)) { _ui.BeginInvoke(RefreshMonitors); return false; }   // new monitor: learn it, Windows snaps this once
+        return snap.WithZones.Contains(mon) && Eligible(fg, snap.Excluded);
     }
 
     [DllImport("shcore.dll")] private static extern int GetDpiForMonitor(IntPtr mon, int type, out uint x, out uint y);
@@ -201,7 +230,17 @@ internal sealed class FancyZones : IDisposable
 
     // drag
     private IntPtr _dragged;
-    private Size _dragStartSize;
+    [StructLayout(LayoutKind.Sequential)] private struct CURSORINFO { public int cbSize, flags; public IntPtr hCursor; public Native.POINT pt; }
+    [DllImport("user32.dll")] private static extern bool GetCursorInfo(ref CURSORINFO ci);
+    [DllImport("user32.dll")] private static extern IntPtr LoadCursor(IntPtr instance, IntPtr name);
+    // IDC_SIZENWSE, IDC_SIZENESW, IDC_SIZEWE, IDC_SIZENS (IDC_SIZEALL is the keyboard Move: a move)
+    private static readonly IntPtr[] SizingCursors = [.. new[] { 32642, 32643, 32644, 32645 }.Select(id => LoadCursor(IntPtr.Zero, id))];
+
+    private static bool IsSizingCursor()
+    {
+        var ci = new CURSORINFO { cbSize = Marshal.SizeOf<CURSORINFO>() };
+        return GetCursorInfo(ref ci) && Array.IndexOf(SizingCursors, ci.hCursor) >= 0;
+    }
     private bool _zonesShown;
     private Monitor? _dragMonitor;
     private List<int> _highlight = new();
@@ -217,8 +256,8 @@ internal sealed class FancyZones : IDisposable
         _dragTimer = new DispatcherTimer(TimeSpan.FromMilliseconds(15), DispatcherPriority.Render, (_, _) => DragTick(), _ui);
         RefreshMonitors();
 
-        hotkeys.Register(() => Hotkey.Parse("Win+Left"), () => S.Enabled && S.OverrideSnapKeys && ForegroundHasZones(), () => MoveByIndex(-1));
-        hotkeys.Register(() => Hotkey.Parse("Win+Right"), () => S.Enabled && S.OverrideSnapKeys && ForegroundHasZones(), () => MoveByIndex(+1));
+        hotkeys.Register(() => Hotkey.Parse("Win+Left"), () => S.Enabled && S.OverrideSnapKeys && ForegroundHasZonesSnapshot(), () => MoveByIndex(-1));
+        hotkeys.Register(() => Hotkey.Parse("Win+Right"), () => S.Enabled && S.OverrideSnapKeys && ForegroundHasZonesSnapshot(), () => MoveByIndex(+1));
         hotkeys.Register(() => S.EditorHotkey, () => S.Enabled, OpenEditor);
 
         WindowPlacement.NewWindowHandler = OnNewWindow;
@@ -229,6 +268,7 @@ internal sealed class FancyZones : IDisposable
 
     public void ApplySettings()
     {
+        PublishSnapshot();
         if (S.Enabled && _hook == IntPtr.Zero)
             _hook = Win32.SetWinEventHook(EVENT_SYSTEM_MOVESIZESTART, EVENT_SYSTEM_MOVESIZEEND, IntPtr.Zero, _proc, 0, 0, Win32.WINEVENT_SKIPOWNPROCESS);
         else if (!S.Enabled && _hook != IntPtr.Zero)
@@ -248,22 +288,26 @@ internal sealed class FancyZones : IDisposable
         else if (evt == EVENT_SYSTEM_MOVESIZEEND && hwnd == _dragged) EndDrag(snap: true);
     }
 
-    private bool Eligible(IntPtr hwnd)
+    private bool Eligible(IntPtr hwnd) => Eligible(hwnd, S.ExcludedApps);
+
+    private static bool Eligible(IntPtr hwnd, string excluded)
     {
         if (Win32.GetAncestor(hwnd, 2) != hwnd) return false;
         long style = Native.GetWindowLongPtr(hwnd, -16).ToInt64(), ex = Native.GetWindowLongPtr(hwnd, -20).ToInt64();
         if ((style & WS_CAPTION) != WS_CAPTION || (ex & WS_EX_TOOLWINDOW) != 0) return false;
         Native.GetWindowThreadProcessId(hwnd, out uint pid);
         if (pid == (uint)Environment.ProcessId) return false;
-        return !AlwaysOnTop.IsExcluded(hwnd, S.ExcludedApps);
+        return !AlwaysOnTop.IsExcluded(hwnd, excluded);
     }
 
     private void StartDrag(IntPtr hwnd)
     {
         if (!S.Enabled || !Eligible(hwnd)) return;
-        Native.GetWindowRect(hwnd, out var r);
+        // Resizing, not moving: FancyZones stays out of it. Decided once, here, from the cursor (a
+        // sizing arrow), not from the size changing later: a move resizes the window too when it
+        // restores from maximised or snapped, or crosses to a monitor with other scaling.
+        if (IsSizingCursor()) return;
         _dragged = hwnd;
-        _dragStartSize = new Size(r.Width, r.Height);
         _zonesShown = false;
         _highlight = new List<int>();
         _dragMonitor = null;
@@ -273,13 +317,6 @@ internal sealed class FancyZones : IDisposable
     private void DragTick()
     {
         if (_dragged == IntPtr.Zero || !Native.IsWindow(_dragged)) { EndDrag(snap: false); return; }
-        Native.GetWindowRect(_dragged, out var r);
-        // A size change means the user is resizing, not moving: FancyZones stays out of it.
-        if (!Win32.IsZoomed(_dragged) && (Math.Abs(r.Width - _dragStartSize.Width) > 2 || Math.Abs(r.Height - _dragStartSize.Height) > 2) && !_zonesShown)
-        {
-            EndDrag(snap: false);
-            return;
-        }
         bool shift = (GetAsyncKeyState(0x10) & 0x8000) != 0;
         bool want = S.ShiftDrag ? shift : !shift;
         if (!want) { HideZones(); return; }
@@ -437,14 +474,6 @@ internal sealed class FancyZones : IDisposable
         }
         Native.SetWindowPos(hwnd, IntPtr.Zero, target.Left - l, target.Top - t, target.Width + l + rr, target.Height + t + b,
             0x4 /* NOZORDER */ | 0x10 /* NOACTIVATE */ | 0x200 /* NOOWNERZORDER */);
-    }
-
-    private bool ForegroundHasZones()
-    {
-        IntPtr fg = Native.GetForegroundWindow();
-        if (fg == IntPtr.Zero || !Eligible(fg)) return false;
-        var mon = MonitorOf(fg);
-        return mon is not null && LayoutFor(mon) is { Zones.Count: > 0 };
     }
 
     /// <summary>Win+Left/Right: previous/next zone by index, wrapping within the monitor.</summary>

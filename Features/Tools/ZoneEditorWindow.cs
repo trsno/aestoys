@@ -228,6 +228,7 @@ internal sealed class ZoneEditorWindow : Window
         if (!S.Layouts.Contains(layout)) S.Layouts.Add(layout);
         S.MonitorLayouts[_mon.Key] = layout.Id;
         _settings.Save();
+        _fz.PublishSnapshot();
         Shell.Toast.Show($"Saved \"{layout.Name}\" for this monitor");
         Close();
     }
