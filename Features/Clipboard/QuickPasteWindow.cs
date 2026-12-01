@@ -169,12 +169,9 @@ internal sealed class QuickPasteWindow : FluentWindow
         _list.SetValue(VirtualizingPanel.IsVirtualizingProperty, true);
         _list.SetValue(VirtualizingPanel.VirtualizationModeProperty, VirtualizationMode.Recycling);
         _list.SetValue(ScrollViewer.HorizontalScrollBarVisibilityProperty, ScrollBarVisibility.Disabled);
-        // Compact one-line rows like Ditto (the theme's list items are tall).
-        var item = new Style(typeof(ListBoxItem), (Style)FindResource(typeof(ListBoxItem)));
-        item.Setters.Add(new Setter(PaddingProperty, new Thickness(8, 2, 8, 2)));
-        item.Setters.Add(new Setter(MinHeightProperty, 0.0));
-        item.Setters.Add(new Setter(MarginProperty, new Thickness(0, 1, 0, 1)));
-        _list.ItemContainerStyle = item;
+        // Rows drawn here rather than by the theme: compact like Ditto, and selection marked with an
+        // accent border and bar instead of a solid accent fill (hover: the border at half strength).
+        _list.ItemContainerStyle = (Style)XamlReader.Parse(ItemStyle);
         _list.BorderThickness = new Thickness(0);
         _list.Background = Brushes.Transparent;
         _list.Margin = new Thickness(6, 0, 6, 6);   // the shortcut footer is gone: keep a little room below the list
@@ -211,27 +208,46 @@ internal sealed class QuickPasteWindow : FluentWindow
         }
     }
 
+    private const string ItemStyle = """
+        <Style TargetType="ListBoxItem" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+               xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+          <Setter Property="Padding" Value="8,2,8,2" />
+          <Setter Property="Margin" Value="0,1,0,1" />
+          <Setter Property="Foreground" Value="{DynamicResource TextFillColorPrimaryBrush}" />
+          <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+          <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+          <Setter Property="Template">
+            <Setter.Value>
+              <ControlTemplate TargetType="ListBoxItem">
+                <Grid SnapsToDevicePixels="True">
+                  <Border x:Name="Bd" Background="Transparent" CornerRadius="6" />
+                  <Border x:Name="Ring" BorderBrush="{DynamicResource AccentFillColorDefaultBrush}" BorderThickness="1.5" CornerRadius="6" Opacity="0" />
+                  <Border x:Name="Bar" Background="{DynamicResource AccentFillColorDefaultBrush}" Width="3" Height="16" CornerRadius="1.5"
+                          HorizontalAlignment="Left" VerticalAlignment="Center" Margin="2,0,0,0" Visibility="Collapsed" />
+                  <ContentPresenter Margin="{TemplateBinding Padding}" />
+                </Grid>
+                <ControlTemplate.Triggers>
+                  <Trigger Property="ItemsControl.AlternationIndex" Value="1">
+                    <Setter TargetName="Bd" Property="Background" Value="{DynamicResource SubtleFillColorSecondaryBrush}" />
+                  </Trigger>
+                  <Trigger Property="IsMouseOver" Value="True">
+                    <Setter TargetName="Bd" Property="Background" Value="{DynamicResource SubtleFillColorSecondaryBrush}" />
+                    <Setter TargetName="Ring" Property="Opacity" Value="0.5" />
+                  </Trigger>
+                  <Trigger Property="IsSelected" Value="True">
+                    <Setter TargetName="Bd" Property="Background" Value="{DynamicResource SubtleFillColorSecondaryBrush}" />
+                    <Setter TargetName="Ring" Property="Opacity" Value="1" />
+                    <Setter TargetName="Bar" Property="Visibility" Value="Visible" />
+                  </Trigger>
+                </ControlTemplate.Triggers>
+              </ControlTemplate>
+            </Setter.Value>
+          </Setter>
+        </Style>
+        """;
+
     private const string Template = """
         <DataTemplate xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation">
-          <!-- Alternating rows (AlternationCount = 2 when switched on): the theme's item template ignores
-               Background, so the fill is here, stretched over the item's padding; only on rows that
-               aren't selected or under the mouse, so the theme's own colours still show there. -->
-          <Border Margin="-8,-3,-8,-3" Padding="8,3,8,3" CornerRadius="4">
-            <Border.Style>
-              <Style TargetType="Border">
-                <Setter Property="Background" Value="Transparent" />
-                <Style.Triggers>
-                  <MultiDataTrigger>
-                    <MultiDataTrigger.Conditions>
-                      <Condition Binding="{Binding Path=(ItemsControl.AlternationIndex), RelativeSource={RelativeSource AncestorType=ListBoxItem}}" Value="1" />
-                      <Condition Binding="{Binding IsSelected, RelativeSource={RelativeSource AncestorType=ListBoxItem}}" Value="False" />
-                      <Condition Binding="{Binding IsMouseOver, RelativeSource={RelativeSource AncestorType=ListBoxItem}}" Value="False" />
-                    </MultiDataTrigger.Conditions>
-                    <Setter Property="Background" Value="{DynamicResource SubtleFillColorSecondaryBrush}" />
-                  </MultiDataTrigger>
-                </Style.Triggers>
-              </Style>
-            </Border.Style>
             <Grid Margin="0,1,0,1">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="Auto" />
@@ -248,7 +264,6 @@ internal sealed class QuickPasteWindow : FluentWindow
                     <TextBlock Text="{Binding When, Mode=OneTime}" FontSize="11" Opacity="0.5" />
                 </StackPanel>
             </Grid>
-          </Border>
         </DataTemplate>
         """;
 
