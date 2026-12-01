@@ -142,7 +142,6 @@ internal sealed class QuickPasteWindow : FluentWindow
     private readonly AppSettings _settings;
     private readonly TextBox _search = new() { PlaceholderText = "Search clips", Icon = new SymbolIcon(SymbolRegular.Search24), Margin = new Thickness(10, 10, 10, 6), ClearButtonEnabled = true };
     private readonly ListBox _list = new();
-    private readonly System.Windows.Controls.TextBlock _footer = new() { FontSize = 11, Margin = new Thickness(14, 2, 14, 8) };
     private readonly DispatcherTimer _searchDelay;
     private IntPtr _target;
     private int _loadVersion;
@@ -175,17 +174,13 @@ internal sealed class QuickPasteWindow : FluentWindow
         _list.ItemContainerStyle = item;
         _list.BorderThickness = new Thickness(0);
         _list.Background = Brushes.Transparent;
-        _list.Margin = new Thickness(6, 0, 6, 0);
+        _list.Margin = new Thickness(6, 0, 6, 6);   // the shortcut footer is gone: keep a little room below the list
         _list.MouseDoubleClick += (_, e) => { if (Selected is { } c) PasteItem(c, Keyboard.Modifiers.HasFlag(ModifierKeys.Shift)); };
         _list.ContextMenu = BuildMenu();
-        _footer.SetResourceReference(System.Windows.Controls.TextBlock.ForegroundProperty, "TextFillColorTertiaryBrush");
-        _footer.Text = "Enter paste · Shift+Enter plain text · Ctrl+1…0 quick paste · Del remove";
 
         var root = new DockPanel();
         DockPanel.SetDock(_search, Dock.Top);
-        DockPanel.SetDock(_footer, Dock.Bottom);
         root.Children.Add(_search);
-        root.Children.Add(_footer);
         root.Children.Add(_list);
         Content = root;
 
@@ -215,6 +210,25 @@ internal sealed class QuickPasteWindow : FluentWindow
 
     private const string Template = """
         <DataTemplate xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation">
+          <!-- Alternating rows (AlternationCount = 2 when switched on): the theme's item template ignores
+               Background, so the fill is here, stretched over the item's padding; only on rows that
+               aren't selected or under the mouse, so the theme's own colours still show there. -->
+          <Border Margin="-8,-3,-8,-3" Padding="8,3,8,3" CornerRadius="4">
+            <Border.Style>
+              <Style TargetType="Border">
+                <Setter Property="Background" Value="Transparent" />
+                <Style.Triggers>
+                  <MultiDataTrigger>
+                    <MultiDataTrigger.Conditions>
+                      <Condition Binding="{Binding Path=(ItemsControl.AlternationIndex), RelativeSource={RelativeSource AncestorType=ListBoxItem}}" Value="1" />
+                      <Condition Binding="{Binding IsSelected, RelativeSource={RelativeSource AncestorType=ListBoxItem}}" Value="False" />
+                      <Condition Binding="{Binding IsMouseOver, RelativeSource={RelativeSource AncestorType=ListBoxItem}}" Value="False" />
+                    </MultiDataTrigger.Conditions>
+                    <Setter Property="Background" Value="{DynamicResource SubtleFillColorSecondaryBrush}" />
+                  </MultiDataTrigger>
+                </Style.Triggers>
+              </Style>
+            </Border.Style>
             <Grid Margin="0,1,0,1">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="22" />
@@ -231,6 +245,7 @@ internal sealed class QuickPasteWindow : FluentWindow
                     <TextBlock Text="{Binding When, Mode=OneTime}" FontSize="11" Opacity="0.5" />
                 </StackPanel>
             </Grid>
+          </Border>
         </DataTemplate>
         """;
 
@@ -267,6 +282,7 @@ internal sealed class QuickPasteWindow : FluentWindow
 
     public void Open(IntPtr target)
     {
+        _list.AlternationCount = _settings.Tools.Clipboard.AlternateRows ? 2 : 0;
         _target = target;
         _search.Text = "";
         Load();

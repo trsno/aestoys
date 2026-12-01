@@ -164,6 +164,8 @@ public sealed class ClipboardSettings
     public int MaxEntries { get; set; } = 1500;
     /// <summary>Lines of a text clip shown in the list (1-10).</summary>
     public int PreviewLines { get; set; } = 1;
+    /// <summary>Every second row of the list gets a light fill.</summary>
+    public bool AlternateRows { get; set; }
     public bool DittoImported { get; set; }
     public double Width { get; set; } = 460;
     public double Height { get; set; } = 560;

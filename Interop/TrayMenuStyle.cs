@@ -18,6 +18,7 @@ namespace Aestoys.Interop;
 /// </summary>
 internal static class TrayMenuStyle
 {
+    public const string ColorPicker = "";   // Color (palette)
     public const string Settings = "", Awake = "", Eye = "", Exit = "", Screen = "";
     private const string Chevron = "";
 

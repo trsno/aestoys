@@ -251,6 +251,14 @@ public partial class App : Application
     {
         var menu = new Forms.ContextMenuStrip();
         menu.Items.Add(new Forms.ToolStripMenuItem("Settings", null, (_, _) => ShowSettings()).Icon(Interop.TrayMenuStyle.Settings));
+        // Shown while Color Picker is on; starts it like its hotkey, once the menu has closed.
+        var picker = new Forms.ToolStripMenuItem("Color Picker", null,
+            (_, _) => Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Background, () => ColorPick?.Activate())).Icon(Interop.TrayMenuStyle.ColorPicker);
+        menu.Items.Add(picker);
+        menu.Opening += (_, _) =>
+        {
+            picker.Visible = Settings.Tools.ColorPicker.Enabled && ColorPick is not null;
+        };
         var awake = new Forms.ToolStripMenuItem("Keep awake").Icon(Interop.TrayMenuStyle.Awake);
         menu.Items.Add(awake);
         menu.Opening += (_, _) => FillAwakeMenu(awake);
