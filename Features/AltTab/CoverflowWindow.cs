@@ -332,6 +332,40 @@ internal sealed class CoverflowWindow : Window, ISwitcherView
         ClearScene();
     }
 
+    /// <summary>
+    /// WPF frees the graphics memory of a closed window only when it next draws something; with no
+    /// other aestoys window on screen that never happens. So this draws a few frames of a 1x1
+    /// window that DWM keeps invisible (cloaked), then closes it.
+    /// </summary>
+    internal static void PumpRender()
+    {
+        var content = new Border { Background = Brushes.Black };
+        var w = new Window
+        {
+            Width = 1, Height = 1, Left = -32000, Top = -32000, WindowStyle = WindowStyle.None, ResizeMode = ResizeMode.NoResize,
+            ShowInTaskbar = false, ShowActivated = false, Content = content,
+        };
+        w.SourceInitialized += (_, _) =>
+        {
+            var h = new System.Windows.Interop.WindowInteropHelper(w).Handle;
+            int cloak = 1;
+            Native.DwmSetWindowAttribute(h, Native.DWMWA_CLOAK, ref cloak, 4);
+            long ex = Native.GetWindowLongPtr(h, Native.GWL_EXSTYLE).ToInt64();
+            Native.SetWindowLongPtr(h, Native.GWL_EXSTYLE, (IntPtr)(ex | Native.WS_EX_TOOLWINDOW | Native.WS_EX_NOACTIVATE));
+        };
+        int frames = 0;
+        EventHandler? tick = null;
+        tick = (_, _) =>
+        {
+            content.Background = frames % 2 == 0 ? Brushes.Black : Brushes.Gray;   // something to draw
+            if (++frames < 6) return;
+            CompositionTarget.Rendering -= tick;
+            w.Close();
+        };
+        w.Show();
+        CompositionTarget.Rendering += tick;
+    }
+
     public void CloseView()
     {
         HideView();

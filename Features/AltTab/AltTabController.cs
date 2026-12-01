@@ -19,6 +19,13 @@ internal sealed class AltTabController : IDisposable
     private readonly Dispatcher _dispatcher;
     private readonly KeyboardHook _hook;
     private readonly DispatcherTimer _showDelay;
+    /// <summary>
+    /// Coverflow's 3D drawing holds about 300 MB of graphics memory for each monitor size it has
+    /// been shown at, and WPF keeps it while the window exists. After a minute without Alt+Tab the
+    /// window is closed and rebuilt on the next use (about 25 ms more before it is on screen).
+    /// </summary>
+    private readonly DispatcherTimer _release;
+    private static readonly TimeSpan ReleaseAfter = TimeSpan.FromSeconds(60);
     private SwitcherWindow? _grid;
     private CoverflowWindow? _coverflow;
     private ISwitcherView? _view;
@@ -37,6 +44,7 @@ internal sealed class AltTabController : IDisposable
         _settings = settings;
         _dispatcher = dispatcher;
         _showDelay = new DispatcherTimer(TimeSpan.FromMilliseconds(120), DispatcherPriority.Normal, (_, _) => ShowOverlay(), dispatcher) { IsEnabled = false };
+        _release = new DispatcherTimer(ReleaseAfter, DispatcherPriority.Background, (_, _) => ReleaseCoverflow(), dispatcher) { IsEnabled = false };
         _hook = hook;
         hook.Add(OnKey);
 
@@ -122,6 +130,7 @@ internal sealed class AltTabController : IDisposable
     private void Begin(bool reverse)
     {
         CpuLoad.Mark();   // measured over the show delay, to pick the switcher's effects
+        _release.Stop();
         _monitor = GetTargetMonitor();
         _items = WindowEnumerator.GetWindows(_monitor, _settings.IncludeMinimized);
 
@@ -259,6 +268,17 @@ internal sealed class AltTabController : IDisposable
         _showDelay.Stop();
         _view?.HideView();
         _view = null;
+        if (_coverflow is not null) { _release.Stop(); _release.Start(); }
+    }
+
+    private void ReleaseCoverflow()
+    {
+        _release.Stop();
+        if (_active || _coverflow is null) return;
+        _coverflow.CloseView();
+        _coverflow = null;
+        GC.Collect(); GC.WaitForPendingFinalizers(); GC.Collect();
+        CoverflowWindow.PumpRender();   // WPF frees the memory only once it draws again
     }
 
     private void Cancel()
@@ -314,6 +334,7 @@ internal sealed class AltTabController : IDisposable
     public void Dispose()
     {
         _showDelay.Stop();
+        _release.Stop();
         _grid?.CloseView();
         _coverflow?.CloseView();
     }
