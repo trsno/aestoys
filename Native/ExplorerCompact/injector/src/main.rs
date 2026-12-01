@@ -52,6 +52,29 @@ fn find_module(pid: u32, name: &str) -> Option<PathBuf> {
     }
 }
 
+/// Path of a TAP DLL already loaded in `pid` (staged as `tap-<hash>.dll`).
+fn loaded_tap(pid: u32) -> Option<PathBuf> {
+    unsafe {
+        let snap: HANDLE = CreateToolhelp32Snapshot(TH32CS_SNAPMODULE, pid).ok()?;
+        let mut me = MODULEENTRY32W { dwSize: std::mem::size_of::<MODULEENTRY32W>() as u32, ..Default::default() };
+        let mut found = None;
+        if Module32FirstW(snap, &mut me).is_ok() {
+            loop {
+                let name = wide_to_string(&me.szModule).to_ascii_lowercase();
+                if name.starts_with("tap-") && name.ends_with(".dll") {
+                    found = Some(PathBuf::from(wide_to_string(&me.szExePath)));
+                    break;
+                }
+                if Module32NextW(snap, &mut me).is_err() {
+                    break;
+                }
+            }
+        }
+        let _ = CloseHandle(snap);
+        found
+    }
+}
+
 /// Copies the TAP DLL to a content-stamped name in `<data>\bin`, so a copy
 /// Explorer already has loaded (and locked) never blocks an aestoys update.
 fn stage_tap_dll(data: &Path) -> Result<PathBuf, String> {
@@ -161,7 +184,12 @@ fn main() {
 
     let mut total = 0;
     for pid in pids {
-        match inject(pid, &data, &dll, dump, max) {
+        // A process that already has a TAP keeps it: a second copy (from a newer
+        // build) would fight the first over the hook and the header. A new build
+        // takes over when Explorer restarts.
+        let loaded = loaded_tap(pid);
+        let dll = loaded.as_deref().unwrap_or(&dll);
+        match inject(pid, &data, dll, dump, max) {
             Ok(n) => {
                 println!("pid {pid}: {n} connection(s)");
                 total += n;

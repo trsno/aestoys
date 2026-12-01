@@ -50,6 +50,8 @@ pub const CLSID_TAP: GUID = GUID::from_u128(0x6b3e1a52_9c47_4d0e_8f2a_3c5d7e91b4
 
 const WM_APP_STATE: u32 = WM_APP + 1;
 const RELAYOUT_TIMER: usize = 1;
+/// Finds title bar drag windows of Explorer windows opened later on this thread.
+const SCAFFOLD_TIMER: usize = 2;
 
 // ---------------------------------------------------------------------------
 // Data folder and logging
@@ -306,6 +308,20 @@ unsafe fn relayout() {
 
 const SCAFFOLD_SUBCLASS: usize = 0xEC01;
 
+/// Subclasses the drag windows of all of this thread's Explorer windows
+/// (already subclassed ones are skipped).
+unsafe fn subclass_thread_scaffolds() {
+    unsafe extern "system" fn each(hwnd: HWND, _: LPARAM) -> BOOL {
+        let mut class = [0u16; 32];
+        let n = GetClassNameW(hwnd, &mut class) as usize;
+        if String::from_utf16_lossy(&class[..n]) == "CabinetWClass" {
+            let _ = EnumChildWindows(hwnd, Some(subclass_scaffold), LPARAM(0));
+        }
+        BOOL(1)
+    }
+    let _ = EnumThreadWindows(GetCurrentThreadId(), Some(each), LPARAM(0));
+}
+
 unsafe extern "system" fn subclass_scaffold(hwnd: HWND, _: LPARAM) -> BOOL {
     let mut class = [0u16; 64];
     let n = GetClassNameW(hwnd, &mut class) as usize;
@@ -457,6 +473,10 @@ unsafe extern "system" fn scaffold_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lp
 }
 
 unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    if msg == WM_TIMER && wparam.0 == SCAFFOLD_TIMER {
+        guard("scaffold timer", (), || subclass_thread_scaffolds());
+        return LRESULT(0);
+    }
     if msg == WM_APP_STATE || (msg == WM_TIMER && wparam.0 == RELAYOUT_TIMER) {
         guard("wndproc", (), || {
             if msg == WM_TIMER {
@@ -525,6 +545,7 @@ unsafe fn ensure_thread(vts: &IVisualTreeService2, diag: &IXamlDiagnostics) {
     };
     map(&mut THREADS.lock().unwrap()).insert(tid, (hwnd.0 as isize, vts.clone().into_raw() as usize, diag.clone().into_raw() as usize));
     SetTimer(hwnd, RELAYOUT_TIMER, 600, None);
+    SetTimer(hwnd, SCAFFOLD_TIMER, 1000, None);
     log(&format!("watching UI thread {tid}"));
 }
 
