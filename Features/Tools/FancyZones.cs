@@ -478,6 +478,9 @@ internal sealed class FancyZones : IDisposable
     private bool OnNewWindow(IntPtr hwnd)
     {
         if (!S.Enabled || !S.MoveToLastZone || !Eligible(hwnd)) return false;
+        // Fixed-size windows (e.g. Explorer's unowned "Delete Multiple Items" confirmation) must not be
+        // stretched into the app's last zone. Only windows the user could resize get auto-zoned.
+        if ((Native.GetWindowLongPtr(hwnd, -16).ToInt64() & 0x00040000 /* WS_THICKFRAME */) == 0) return false;
         string? path = Native.GetProcessPath(hwnd);
         if (string.IsNullOrEmpty(path)) return false;
         var entries = S.History.Where(h => h.AppPath.Equals(path, StringComparison.OrdinalIgnoreCase)).ToList();
