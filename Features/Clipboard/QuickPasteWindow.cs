@@ -143,7 +143,7 @@ internal sealed class QuickPasteWindow : FluentWindow
 
     private readonly ClipboardHistory _history;
     private readonly AppSettings _settings;
-    private readonly TextBox _search = new() { PlaceholderText = "Search clips", Icon = new SymbolIcon(SymbolRegular.Search24), Margin = new Thickness(10, 10, 10, 6), ClearButtonEnabled = true };
+    private readonly TextBox _search = new() { PlaceholderText = "Search clips", Icon = new SymbolIcon(SymbolRegular.Search24), Margin = new Thickness(10, 0, 10, 6), ClearButtonEnabled = true };
     private readonly ListBox _list = new();
     private readonly DispatcherTimer _searchDelay;
     private IntPtr _target;
@@ -178,7 +178,17 @@ internal sealed class QuickPasteWindow : FluentWindow
         _list.MouseDoubleClick += (_, e) => { if (Selected is { } c) PasteItem(c, Keyboard.Modifiers.HasFlag(ModifierKeys.Shift)); };
         _list.ContextMenu = BuildMenu();
 
+        // Mini drag bar: a grip above the search box that moves the window.
+        var pill = new Border { Width = 36, Height = 4, CornerRadius = new CornerRadius(2), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, Opacity = 0.6 };
+        pill.SetResourceReference(Border.BackgroundProperty, "TextFillColorTertiaryBrush");
+        var grip = new Border { Height = 14, Background = Brushes.Transparent, Child = pill, Cursor = Cursors.SizeAll, ToolTip = "Drag to move" };
+        grip.MouseEnter += (_, _) => pill.Opacity = 1;
+        grip.MouseLeave += (_, _) => pill.Opacity = 0.6;
+        grip.MouseLeftButtonDown += (_, e) => { if (e.ButtonState == MouseButtonState.Pressed) { try { DragMove(); } catch (InvalidOperationException) { } } };
+
         var root = new DockPanel();
+        DockPanel.SetDock(grip, Dock.Top);
+        root.Children.Add(grip);
         DockPanel.SetDock(_search, Dock.Top);
         root.Children.Add(_search);
         root.Children.Add(_list);
@@ -192,6 +202,16 @@ internal sealed class QuickPasteWindow : FluentWindow
         // Remember the size only when the user resizes it (WM_EXITSIZEMOVE); DPI moves don't count.
         SourceInitialized += (_, _) => HwndSource.FromHwnd(new WindowInteropHelper(this).Handle)?.AddHook((IntPtr h, int msg, IntPtr w, IntPtr l, ref bool handled) =>
         {
+            // WPF rewrites the extended style when it shows the window (and on other changes) and
+            // would drop WS_EX_LAYERED: keep it while opacity is below 100 %.
+            if (msg == 0x007C /* WM_STYLECHANGING */ && (int)w == Native.GWL_EXSTYLE && _alpha < 255)
+            {
+                var ss = Marshal.PtrToStructure<STYLESTRUCT>(l);
+                ss.styleNew |= (uint)Native.WS_EX_LAYERED;
+                Marshal.StructureToPtr(ss, l, false);
+                handled = true;   // WPF's own handler would strip it again
+                return IntPtr.Zero;
+            }
             if (msg == 0x0232 /* WM_EXITSIZEMOVE */)
             {
                 _settings.Tools.Clipboard.Width = Math.Round(ActualWidth);
@@ -305,9 +325,10 @@ internal sealed class QuickPasteWindow : FluentWindow
         _search.Text = "";
         Load();
         if (!IsLoaded) { Show(); Hide(); }   // create the handle so it can be placed in pixels
-        ApplyLook();
+        ApplyLook();   // before Show so it never flashes opaque; again after, in case Show reset it
         Place();
         Show();
+        ApplyLook();
         AltTab.AltTabController.Activate(new WindowInteropHelper(this).Handle);
         Activate();
         _search.Focus();
@@ -322,7 +343,6 @@ internal sealed class QuickPasteWindow : FluentWindow
         if (WindowBackdropType != backdrop) WindowBackdropType = backdrop;
 
         int alpha = Math.Clamp(c.Opacity, 30, 100) * 255 / 100;
-        if (alpha == _alpha) return;
         _alpha = alpha;
         var h = new WindowInteropHelper(this).Handle;
         long ex = (long)Native.GetWindowLongPtr(h, Native.GWL_EXSTYLE);
@@ -336,6 +356,7 @@ internal sealed class QuickPasteWindow : FluentWindow
         SetLayeredWindowAttributes(h, 0, (byte)alpha, 2 /* LWA_ALPHA */);
     }
     private int _alpha = 255;
+    [StructLayout(LayoutKind.Sequential)] private struct STYLESTRUCT { public uint styleOld, styleNew; }
     [DllImport("user32.dll")] private static extern bool SetLayeredWindowAttributes(IntPtr hwnd, uint key, byte alpha, uint flags);
 
     public void ReloadIfVisible()
