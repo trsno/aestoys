@@ -458,6 +458,7 @@ public partial class App : Application
         Glass?.ApplySettings();
         Eyes?.ApplySettings();
         try { Features.Tools.ExplorerAddons.Apply(Settings); } catch (Exception ex) { Log("explorer add-ons: " + ex.Message); }
+        try { Features.Tools.NilesoftShell.Apply(Settings); } catch (Exception ex) { Log("nilesoft: " + ex.Message); }
         try
         {
             if (Settings.Tools.CompactExplorer.Enabled) CompactExplorer ??= new Features.Tools.CompactExplorer();

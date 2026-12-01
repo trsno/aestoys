@@ -40,6 +40,8 @@
   <ItemGroup>
     <!-- The File Explorer add-ons are their own project. -->
     <Compile Remove="ShellExt\**" />
+    <!-- Native code (Rust, C++) has its own builds; Nilesoft Shell's tree also holds a small C# tool. -->
+    <Compile Remove="Native\**" />
     <None Remove="ShellExt\**" />
     <Page Remove="ShellExt\**" />
   </ItemGroup>
@@ -54,6 +56,18 @@
       <ShellExtFiles Include="ShellExt\bin\Release\net10.0-windows10.0.19041.0\win-x64\**\*" Exclude="ShellExt\bin\Release\net10.0-windows10.0.19041.0\win-x64\**\*.pdb" />
     </ItemGroup>
     <Copy SourceFiles="@(ShellExtFiles)" DestinationFiles="@(ShellExtFiles->'$(PublishDir)shellext\$(ShellExtStamp)\%(RecursiveDir)%(Filename)%(Extension)')" />
+  </Target>
+  <!-- Nilesoft Shell (context menu): built from Native\NilesoftShell with its build.ps1 and published
+       to nilesoft\<DLL hash>\. Explorer keeps the DLL it loaded open, so a changed build lands in a
+       new folder; an unchanged one is the same folder and is left alone. -->
+  <Target Name="PublishNilesoft" AfterTargets="Publish">
+    <GetFileHash Files="Native\NilesoftShell\dist\shell.dll" Algorithm="SHA256">
+      <Output TaskParameter="Hash" PropertyName="NilesoftHash" />
+    </GetFileHash>
+    <ItemGroup>
+      <NilesoftFiles Include="Native\NilesoftShell\dist\**\*" />
+    </ItemGroup>
+    <Copy SourceFiles="@(NilesoftFiles)" DestinationFiles="@(NilesoftFiles->'$(PublishDir)nilesoft\$(NilesoftHash.Substring(0,12))\%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" />
   </Target>
 </Project>
 

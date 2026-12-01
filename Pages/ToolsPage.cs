@@ -199,6 +199,32 @@ public sealed class ToolsPage : Page
                 body.Children.Add(Choice("STL model colour", colours.Select(c => c.Item1).ToArray(), () => Math.Max(0, Array.FindIndex(colours, c => c.Item2.Equals(T.ExplorerAddons.StlColor, StringComparison.OrdinalIgnoreCase))), v => T.ExplorerAddons.StlColor = colours[v].Item2));
                 body.Children.Add(Note("They run in Windows' own preview and thumbnail hosts, not in File Explorer. Previews never load anything from the internet; links open in your browser. Thumbnails already cached by Windows update when the file changes."));
             });
+        Tool(SymbolRegular.ListBar24, "Context menu", "File Explorer's right-click menu through Nilesoft Shell: choose which items show always, only with Shift held, or never",
+            () => T.ContextMenu.Enabled, v => T.ContextMenu.Enabled = v, body =>
+            {
+                if (Features.Tools.NilesoftShell.InstallerVersionPresent())
+                    body.Children.Add(Note("The installed Nilesoft Shell (from its installer) is still on this PC. Uninstall it in Settings > Apps so only aestoys' copy changes the menu."));
+                var modes = new[] { "Show", "Only with Shift", "Hidden" };
+                foreach (var (group, items) in Features.Tools.NilesoftShell.Catalog)
+                {
+                    var h = new TextBlock { Text = group, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 12, 0, 2) };
+                    h.SetResourceReference(TextBlock.ForegroundProperty, "TextFillColorPrimaryBrush");
+                    body.Children.Add(h);
+                    foreach (var i in items)
+                    {
+                        var item = i;
+                        body.Children.Add(Choice(item.Label, modes, () => (int)T.ContextMenu.Items.GetValueOrDefault(item.Key),
+                            v => { if (v == 0) T.ContextMenu.Items.Remove(item.Key); else T.ContextMenu.Items[item.Key] = (MenuVisibility)v; }));
+                    }
+                }
+                body.Children.Add(Switch("Hide greyed-out items", () => T.ContextMenu.HideDisabledItems, v => T.ContextMenu.HideDisabledItems = v));
+                body.Children.Add(Action("Renames, submenus, icons and theme", "Edit shell.nss", () =>
+                {
+                    if (System.IO.File.Exists(Features.Tools.NilesoftShell.ConfigPath))
+                        System.Diagnostics.Process.Start("notepad.exe", $"\"{Features.Tools.NilesoftShell.ConfigPath}\"");
+                }));
+                body.Children.Add(Note("Changes apply on the next right-click. Hold Ctrl while right-clicking to reload by hand. Classic \"Show more options\" entries and the ones above are all in one menu. Elevated (administrator) apps' file dialogs keep Windows' own menu, since the menu is registered for your account only."));
+            });
         Tool(SymbolRegular.Eye24, "Eye rest reminders", $"Every {T.EyeRest.IntervalMinutes} minutes, a reminder to look away from the screen for 20 seconds (also in the tray menu)",
             () => T.EyeRest.Enabled, v => T.EyeRest.Enabled = v, body =>
             {

@@ -242,6 +242,17 @@ public sealed class ToolsSettings
     public EyeRestSettings EyeRest { get; set; } = new();
     public ExplorerAddonsSettings ExplorerAddons { get; set; } = new();
     public CompactExplorerSettings CompactExplorer { get; set; } = new();
+    public ContextMenuSettings ContextMenu { get; set; } = new();
+}
+
+/// <summary>File Explorer's right-click menu through Nilesoft Shell (Features.Tools.NilesoftShell).
+/// The script itself is %APPDATA%\aestoys\nilesoft\shell.nss.</summary>
+public sealed class ContextMenuSettings
+{
+    public bool Enabled { get; set; } = false;
+    /// <summary>Per menu item (NilesoftShell.Catalog keys); missing = shown.</summary>
+    public Dictionary<string, MenuVisibility> Items { get; set; } = new();
+    public bool HideDisabledItems { get; set; } = false;
 }
 
 /// <summary>Experimental: one-row File Explorer header (Features.Tools.CompactExplorer). The layout
@@ -252,3 +263,6 @@ public sealed class CompactExplorerSettings
     /// <summary>Takes Home out of the navigation pane; Quick access pins then sit at the top of it.</summary>
     public bool HideHomeInNavigationPane { get; set; } = true;
 }
+
+/// <summary>A right-click menu item: always shown, only with Shift held, or never.</summary>
+public enum MenuVisibility { Show, ShiftOnly, Hidden }

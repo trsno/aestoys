@@ -3,3 +3,12 @@ obj/
 .vs/
 *.user
 *.suo
+
+# Nilesoft Shell: its stock imports live in src/bin; build output there and in obj/ stays ignored
+!Native/NilesoftShell/src/bin/
+Native/NilesoftShell/src/bin/*.dll
+Native/NilesoftShell/src/bin/*.exe
+Native/NilesoftShell/src/bin/*.exp
+Native/NilesoftShell/src/bin/*.lib
+Native/NilesoftShell/src/bin/*.pdb
+Native/NilesoftShell/src/bin/*.log
