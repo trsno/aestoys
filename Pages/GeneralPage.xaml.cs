@@ -13,12 +13,11 @@ public partial class GeneralPage : Page
     public GeneralPage()
     {
         InitializeComponent();
+        if (Content is ScrollViewer { Content: StackPanel root }) AboutSection.AddTo(root);
         SettingsStyle.Apply(this);
         var s = App.Settings;
         StartupToggle.IsChecked = s.StartWithWindows;
         AdminToggle.IsChecked = s.RunAsAdmin;
-        var v = Assembly.GetExecutingAssembly().GetName().Version;
-        VersionText.Text = $"aestoys {v?.ToString(3)} · {(Elevation.IsElevated ? "running as administrator" : "running as standard user")}";
         _loading = false;
     }
 

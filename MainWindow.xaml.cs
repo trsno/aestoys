@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using Aestoys.Pages;
 using Wpf.Ui.Abstractions;
@@ -21,13 +21,13 @@ public partial class MainWindow : FluentWindow
             "desktops" => typeof(DesktopsPage),
             "tools" => typeof(ToolsPage),
             "general" => typeof(GeneralPage),
-            "about" => typeof(AboutPage),
+            "settings" or "about" => typeof(GeneralPage),
             _ => typeof(AltTabPage),
         });
     }
 
     /// <summary>
-    /// WPF-UI's pane separators (under the menu button and above General) are 1.33 DIP gradient bars,
+    /// WPF-UI's pane separators (under the menu button and above Settings) are 1.33 DIP gradient bars,
     /// which at 150% land on two device pixels as a dark band with a light edge. Make them the same
     /// one-pixel hairline as the lines between settings rows, inset from the pane edges.
     /// </summary>
