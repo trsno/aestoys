@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
@@ -51,6 +51,19 @@ internal sealed class CompactExplorer : IDisposable
         _timer.Tick += (_, _) => Flush();
     }
 
+    /// <summary>The first shipped rules had a 48 DIP header, too short for the command bar to open its
+    /// See more menu downwards (it checks its expanded height fits the header). Raise that value only.</summary>
+    private static void MigrateRules()
+    {
+        try
+        {
+            string text = File.ReadAllText(RulesPath);
+            var re = new System.Text.RegularExpressions.Regex(@"^@header-height 48[ \t]*(?=\r?$)", System.Text.RegularExpressions.RegexOptions.Multiline);
+            if (re.IsMatch(text)) File.WriteAllText(RulesPath, re.Replace(text, "@header-height 52"));
+        }
+        catch { }
+    }
+
     public void Apply(bool enabled)
     {
         if (enabled == _running) return;
@@ -61,6 +74,7 @@ internal sealed class CompactExplorer : IDisposable
             string shipped = Path.Combine(AppContext.BaseDirectory, "explorer-compact-rules.txt");
             if (File.Exists(shipped)) File.Copy(shipped, RulesPath);
         }
+        else MigrateRules();
         WriteEnabled(enabled);
         if (enabled)
         {

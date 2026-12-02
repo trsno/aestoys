@@ -9,7 +9,6 @@ taken at upstream commit `81ec1a4` (version 1.9.19, February 2026), with these c
 | No separator at the top of a menu after items above it were removed | PR #836 by loliri |
 | A config change is picked up on the next right-click, also after a config error (no Explorer restart) | PR #842 by Jay Bee (jtabox) |
 | `shell.log` can be read while Explorer has it open (issue #715) | aestoys |
-| A main menu that would leave the monitor (opened upwards from File Explorer's *See more* near the top of the screen) opens below its button instead, else above, else as high as fits | aestoys |
 | The DLL pins itself before it installs its hooks, so it is never unloaded under them (Pro #16) | [Nilesoft Shell Pro](https://github.com/Abdullah-Masood-05/Shell) by Abdullah Masood, `54013ad`, applied by hand |
 | COM is no longer initialised from `DllMain` under the loader lock | [Nilesoft Shell Pro](https://github.com/Abdullah-Masood-05/Shell) by Abdullah Masood, `87c0290` (from TCNOco/Shell) |
 | A config that imports itself no longer recurses until Explorer crashes | [Nilesoft Shell Pro](https://github.com/Abdullah-Masood-05/Shell) by Abdullah Masood, `6ce8887` |

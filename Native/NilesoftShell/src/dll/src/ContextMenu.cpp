@@ -5882,27 +5882,6 @@ namespace Nilesoft
 							}
 						}
 					}
-					// Windows places the main menu with its own idea of the menu's height, and Shell then
-					// makes it taller (borders, padding). A menu opened upwards from a button near the top
-					// of the screen (File Explorer's "See more") then ran off the monitor. If it doesn't fit,
-					// open it below the button, else above it, else as far up as the monitor allows.
-					if(ctx->_fit_vertical && !flags.has(SWP_HIDEWINDOW) && !flags.has(SWP_NOMOVE) && !wnd->has_scroll
-					   && !ctx->_level.empty() && ctx->_level[0] == wnd && wnd->height > 0)
-					{
-						const auto &mon = ctx->_rcMonitor;
-						const int h = wnd->height;
-						if(mon.bottom > mon.top && (wp->y < mon.top || wp->y + h > mon.bottom))
-						{
-							if(ctx->_anchor_bottom + h <= mon.bottom)
-								wp->y = ctx->_anchor_bottom;
-							else if(ctx->_anchor_top - h >= mon.top)
-								wp->y = ctx->_anchor_top - h;
-							else
-								wp->y = std::max<int>(mon.top, mon.bottom - h);
-							wnd->y = wp->y;
-						}
-					}
-
 					//lret = ::DefSubclassProc(hWnd, uMsg, wParam, lParam);
 					return lret;
 				}

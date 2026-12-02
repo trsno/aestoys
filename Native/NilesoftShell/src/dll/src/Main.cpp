@@ -518,13 +518,6 @@ bool is_in_taskbar;
 BOOL WINAPI TrackPopupMenuProc(HMENU hMenu, uint32_t uFlags, int x, int y, int nReserved, HWND hWnd, const RECT *prcRect);
 BOOL WINAPI TrackPopupMenuExProc(HMENU hMenu, uint32_t uFlags, int x, int y, HWND hWnd, LPTPMPARAMS lptpm);
 
-// Its own function: NtUserTrackPopupMenu uses __try, which can't hold the temporary string.
-static void log_menu_request(uint32_t flags, int x, int y, int top, int bottom, HWND hWnd)
-{
-	_log.info(L"menu: flags 0x%X at %d,%d, exclude %d..%d, window '%s'", flags, x, y, top, bottom,
-			  Window::class_name(hWnd).c_str());
-}
-
 BOOL WINAPI NtUserTrackPopupMenu(HMENU hMenu, uint32_t uFlags, int x, int y, HWND hWnd, LPTPMPARAMS lptpm, int tfunc)
 {
 #ifdef _DIJA
@@ -593,20 +586,6 @@ BOOL WINAPI NtUserTrackPopupMenu(HMENU hMenu, uint32_t uFlags, int x, int y, HWN
 						flag.add(TPM_LAYOUTRTL);
 					else if(ctx->is_layoutRTL == 0)
 						flag.remove(TPM_LAYOUTRTL);
-
-					if(ctx->Selected.Window.parent != WINDOW_TASKBAR)
-					{
-						ctx->_anchor_top = ctx->_anchor_bottom = y;
-						if(lptpm && lptpm->cbSize >= sizeof(TPMPARAMS) && lptpm->rcExclude.bottom > lptpm->rcExclude.top)
-						{
-							ctx->_anchor_top = lptpm->rcExclude.top;
-							ctx->_anchor_bottom = lptpm->rcExclude.bottom;
-						}
-						ctx->_fit_vertical = true;
-
-						log_menu_request(uFlags, x, y, ctx->_anchor_top, ctx->_anchor_bottom, hWnd);
-
-					}
 
 					auto z = ctx->_theme.border.size + ctx->_theme.border.size;
 

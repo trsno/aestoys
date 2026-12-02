@@ -1,5 +1,7 @@
 ; Explorer Compact layout. Selectors: Type, #Name, Type#Name, A>B (direct parent).
-@header-height 48
+; 52, not 48: the command bar checks that its expanded height fits in the header before
+; opening its overflow (See more) downwards; at 48 it doesn't, so the menu opened upwards.
+@header-height 52
 
 ; remove tabs, address bar, search
 FileExplorerTabControl       Visibility = Microsoft.UI.Xaml.Visibility : Collapsed
