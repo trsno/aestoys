@@ -1,0 +1,905 @@
+From 2f5af36c8c47c3829f446c33df43027a64eb8686 Mon Sep 17 00:00:00 2001
+From: Yucheng Du <256645790+yucheng-du@users.noreply.github.com>
+Date: Wed, 2 Dec 2026 03:03:33 -0800
+Subject: [PATCH 1/9] Keep the JSON parser at its next buffer after an inline
+ stream read
+
+(cherry picked from commit 4d207ef5353c684e73a3fe78819832871b8b2955)
+---
+ libqpdf/JSON.cc                           |  9 ++++++-
+ qpdf/qtest/qpdf-json.test                 |  9 +++++++
+ qpdf/qtest/qpdf/update-inline-objstm.json | 33 +++++++++++++++++++++++
+ 3 files changed, 50 insertions(+), 1 deletion(-)
+ create mode 100644 qpdf/qtest/qpdf/update-inline-objstm.json
+
+diff --git a/libqpdf/JSON.cc b/libqpdf/JSON.cc
+index aba5be7e..32be6390 100644
+--- a/libqpdf/JSON.cc
++++ b/libqpdf/JSON.cc
+@@ -576,7 +576,8 @@ namespace
+         JSONParser(InputSource& is, JSON::Reactor* reactor) :
+             is(is),
+             reactor(reactor),
+-            p(buf)
++            p(buf),
++            input_start(reactor ? is.tell() : 0)
+         {
+         }
+ 
+@@ -651,6 +652,7 @@ namespace
+         char buf[16384];
+         size_t bytes{0};
+         char const* p;
++        qpdf_offset_t input_start;
+         qpdf_offset_t u_count{0};
+         unsigned long u_value{0};
+         qpdf_offset_t offset{0};
+@@ -814,6 +816,11 @@ JSONParser::getToken()
+     while (true) {
+         if (p == (buf + bytes)) {
+             p = buf;
++            // A reactor can read an earlier inline stream from this same input while processing a
++            // token. Resume at the end of our buffer, including when this read checks for EOF.
++            if (reactor && bytes && is.tell() != input_start + offset) {
++                is.seek(input_start + offset, SEEK_SET);
++            }
+             bytes = is.read(buf, sizeof(buf));
+             if (bytes == 0) {
+                 done = true;
+diff --git a/qpdf/qtest/qpdf-json.test b/qpdf/qtest/qpdf-json.test
+index 5dfcecfd..1ed91db0 100644
+--- a/qpdf/qtest/qpdf-json.test
++++ b/qpdf/qtest/qpdf-json.test
+@@ -220,6 +220,15 @@ $td->runtest("check update in unresolved object stream",
+              {$td->FILE => "a.pdf"},
+              {$td->FILE => "update-in-unresolved-objstm-updated.pdf"});
+ 
++# Updating object 7 installs a data provider that reads from the JSON input. The reference to
++# object 5 then loads that object stream before the JSON parser has finished.
++$n_tests += 1;
++$td->runtest("read an inline object stream while applying a JSON update",
++             {$td->COMMAND => "qpdf update-in-unresolved-objstm.pdf" .
++                  " --update-from-json=update-inline-objstm.json --show-object=5"},
++             {$td->STRING => "<< /Font << /F1 6 0 R >> >>\n", $td->EXIT_STATUS => 0},
++             $td->NORMALIZE_NEWLINES);
++
+ # Exercise object description
+ $n_tests += 2;
+ $td->runtest("json-input object description",
+diff --git a/qpdf/qtest/qpdf/update-inline-objstm.json b/qpdf/qtest/qpdf/update-inline-objstm.json
+new file mode 100644
+index 00000000..e387b1f5
+--- /dev/null
++++ b/qpdf/qtest/qpdf/update-inline-objstm.json
+@@ -0,0 +1,33 @@
++{
++  "qpdf": [
++    {
++      "jsonversion": 2
++    },
++    {
++      "obj:7 0 R": {
++        "stream": {
++          "data": "NSAwIDYgMjggPDwgL0ZvbnQgPDwgL0YxIDYgMCBSID4+ID4+Cjw8IC9UeXBlIC9Gb250IC9TdWJ0eXBlIC9UeXBlMSAvQmFzZUZvbnQgL0hlbHZldGljYSA+Pgo=",
++          "dict": {
++            "/First": 9,
++            "/N": 2,
++            "/Type": "/ObjStm"
++          }
++        }
++      },
++      "obj:3 0 R": {
++        "value": {
++          "/Contents": "4 0 R",
++          "/MediaBox": [
++            0,
++            0,
++            200,
++            100
++          ],
++          "/Parent": "2 0 R",
++          "/Resources": "5 0 R",
++          "/Type": "/Page"
++        }
++      }
++    }
++  ]
++}
+-- 
+2.56.0.windows.4
+
+
+From 67b910277643b9b88f3e5debcddc04c85fa91f10 Mon Sep 17 00:00:00 2001
+From: Yucheng Du <256645790+yucheng-du@users.noreply.github.com>
+Date: Wed, 2 Dec 2026 02:30:33 -0800
+Subject: [PATCH 2/9] Keep a shared form field together when copying pages
+
+(cherry picked from commit df7bdc82fe2c900e5b5cb56b52444082c34e0789)
+---
+ libqpdf/QPDFAcroFormDocumentHelper.cc     |  40 ++++++++++++++++++----
+ libqpdf/QPDFJob.cc                        |  10 ++++--
+ libqpdf/qpdf/AcroForm.hh                  |  21 ++++++++++--
+ qpdf/qtest/copy-annotations.test          |  30 +++++++++++++++-
+ qpdf/qtest/qpdf/one-field-three-pages.pdf | Bin 0 -> 925 bytes
+ 5 files changed, 90 insertions(+), 11 deletions(-)
+ create mode 100644 qpdf/qtest/qpdf/one-field-three-pages.pdf
+
+diff --git a/libqpdf/QPDFAcroFormDocumentHelper.cc b/libqpdf/QPDFAcroFormDocumentHelper.cc
+index d9e75123..dd6e5cc5 100644
+--- a/libqpdf/QPDFAcroFormDocumentHelper.cc
++++ b/libqpdf/QPDFAcroFormDocumentHelper.cc
+@@ -868,7 +868,8 @@ AcroForm::transformAnnotations(
+     QPDFMatrix const& cm,
+     QPDF* from_qpdf,
+     AcroForm* from_afdh,
+-    QPDFObjectHandle* new_page)
++    QPDFObjectHandle* new_page,
++    AnnotationCopies* copies)
+ {
+     qpdf_expect(from_qpdf);
+     qpdf_expect(from_afdh);
+@@ -954,7 +955,9 @@ AcroForm::transformAnnotations(
+     };
+ 
+     // This helper prevents us from copying the same object multiple times.
+-    std::map<QPDFObjGen, QPDFObjectHandle> orig_to_copy;
++    AnnotationCopies local_copies;
++    auto& annotation_copies = copies ? *copies : local_copies;
++    auto& orig_to_copy = annotation_copies.objects;
+     auto maybe_copy_object = [&](QPDFObjectHandle& to_copy) {
+         auto og = to_copy.getObjGen();
+         if (orig_to_copy.contains(og)) {
+@@ -1080,6 +1083,9 @@ AcroForm::transformAnnotations(
+ 
+         if (maybe_copy_object(top_field)) {
+             traverse_field(top_field);
++        } else if (foreign && copies) {
++            // This page's appearances still need the copied field's resources.
++            init_dr_map();
+         }
+ 
+         // Now switch to copies. We already switched for top_field
+@@ -1089,7 +1095,6 @@ AcroForm::transformAnnotations(
+ 
+     // Now do the actual copies.
+ 
+-    QPDFObjGen::set added_new_fields;
+     for (auto annot: old_annots) {
+         if (!annot.isDictionary()) {
+             annot.warn("ignoring annotation that is not a dictionary");
+@@ -1116,7 +1121,7 @@ AcroForm::transformAnnotations(
+         maybe_copy_object(annot);
+ 
+         // Now we have copies, so we can safely mutate.
+-        if (have_field && added_new_fields.add(top_field)) {
++        if (have_field && annotation_copies.added_fields.add(top_field)) {
+             new_fields.emplace_back(top_field);
+         }
+         new_annots.emplace_back(annot);
+@@ -1179,12 +1184,34 @@ QPDFAcroFormDocumentHelper::fixCopiedAnnotations(
+     m->fixCopiedAnnotations(to_page, from_page, *from_afdh.m, added_fields);
+ }
+ 
++AcroForm::AnnotationCopies&
++AcroForm::PageCopies::forPage(Array annots)
++{
++    // All widgets on this page must belong to the same copy of their field tree.
++    size_t copy = 0;
++    for (auto const& annot: annots) {
++        if (annot.isIndirect()) {
++            copy = std::max(copy, next_copy[annot.getObjGen()]);
++        }
++    }
++    for (auto const& annot: annots) {
++        if (annot.isIndirect()) {
++            next_copy[annot.getObjGen()] = copy + 1;
++        }
++    }
++    if (copy == copies.size()) {
++        copies.emplace_back();
++    }
++    return copies.at(copy);
++}
++
+ void
+ AcroForm::fixCopiedAnnotations(
+     QPDFObjectHandle to_page,
+     QPDFObjectHandle from_page,
+     AcroForm& from_afdh,
+-    std::set<QPDFObjGen>* added_fields)
++    std::set<QPDFObjGen>* added_fields,
++    PageCopies* copies)
+ {
+     auto const& old_annots = from_page["/Annots"];
+     if (!old_annots) {
+@@ -1211,7 +1238,8 @@ AcroForm::fixCopiedAnnotations(
+         QPDFMatrix(),
+         &(from_afdh.qpdf),
+         &from_afdh,
+-        &to_page);
++        &to_page,
++        copies ? &copies->forPage(old_annots) : nullptr);
+ 
+     to_page.replace("/Annots", Array(std::move(new_annots)));
+     addAndRenameFormFields(new_fields);
+diff --git a/libqpdf/QPDFJob.cc b/libqpdf/QPDFJob.cc
+index dceec22b..1b5923b5 100644
+--- a/libqpdf/QPDFJob.cc
++++ b/libqpdf/QPDFJob.cc
+@@ -2593,6 +2593,7 @@ QPDFJob::handlePageSpecs(QPDF& pdf)
+     int out_pageno = 0;
+     auto& this_afdh = pdf.doc().acroform();
+     std::set<QPDFObjGen> referenced_fields;
++    std::map<Input*, impl::AcroForm::PageCopies> page_copies;
+     for (auto& selection: new_specs.empty() ? m->inputs.selections : new_specs) {
+         auto& input = selection.input();
+         if (input.cfis) {
+@@ -2638,7 +2639,11 @@ QPDFJob::handlePageSpecs(QPDF& pdf)
+                 }
+                 try {
+                     this_afdh.fixCopiedAnnotations(
+-                        new_page, to_copy.getObjectHandle(), other_afdh, &referenced_fields);
++                        new_page,
++                        to_copy.getObjectHandle(),
++                        other_afdh,
++                        &referenced_fields,
++                        other_afdh.hasAcroForm() ? &page_copies[&input] : nullptr);
+                 } catch (std::exception& e) {
+                     pdf.warn(
+                         qpdf_e_damaged_pdf,
+@@ -3002,13 +3007,14 @@ QPDFJob::doSplitPages(QPDF& pdf)
+         outpdf.doc().config(m->d_cfg);
+         outpdf.emptyPDF();
+         impl::AcroForm* out_afdh = afdh.hasAcroForm() ? &outpdf.doc().acroform() : nullptr;
++        impl::AcroForm::PageCopies page_copies;
+         for (size_t pageno = first; pageno <= last; ++pageno) {
+             QPDFObjectHandle page = pages.at(pageno - 1);
+             outpdf.addPage(page, false);
+             auto new_page = added_page(outpdf, page);
+             if (out_afdh) {
+                 try {
+-                    out_afdh->fixCopiedAnnotations(new_page, page, afdh);
++                    out_afdh->fixCopiedAnnotations(new_page, page, afdh, nullptr, &page_copies);
+                 } catch (std::exception& e) {
+                     pdf.warn(
+                         qpdf_e_damaged_pdf,
+diff --git a/libqpdf/qpdf/AcroForm.hh b/libqpdf/qpdf/AcroForm.hh
+index f02d9c34..677edd75 100644
+--- a/libqpdf/qpdf/AcroForm.hh
++++ b/libqpdf/qpdf/AcroForm.hh
+@@ -144,6 +144,21 @@ namespace qpdf::impl
+         // QPDF::removeSecurityRestrictions.
+         void disableDigitalSignatures();
+ 
++        struct AnnotationCopies
++        {
++            std::map<QPDFObjGen, QPDFObjectHandle> objects;
++            QPDFObjGen::set added_fields;
++        };
++
++        // While copying pages from one source, preserve the field tree shared by distinct widgets.
++        // Each repeated occurrence of a widget needs its own annotation and field tree.
++        struct PageCopies
++        {
++            AnnotationCopies& forPage(Array annots);
++            std::map<QPDFObjGen, size_t> next_copy;
++            std::vector<AnnotationCopies> copies;
++        };
++
+         // Note: this method works on all annotations, not just ones with associated fields. For
+         // each annotation in old_annots, apply the given transformation matrix to create a new
+         // annotation. New annotations are appended to new_annots. If the annotation is associated
+@@ -167,7 +182,8 @@ namespace qpdf::impl
+             QPDFMatrix const& cm,
+             QPDF* from_qpdf,
+             AcroForm* from_afdh,
+-            QPDFObjectHandle* new_page);
++            QPDFObjectHandle* new_page,
++            AnnotationCopies* copies = nullptr);
+ 
+         // Copy form fields and annotations from one page to another, allowing the from page to be
+         // in a different QPDF or in the same QPDF. This would typically be called after calling
+@@ -182,7 +198,8 @@ namespace qpdf::impl
+             QPDFObjectHandle to_page,
+             QPDFObjectHandle from_page,
+             AcroForm& from_afdh,
+-            std::set<QPDFObjGen>* new_fields = nullptr);
++            std::set<QPDFObjGen>* new_fields = nullptr,
++            PageCopies* copies = nullptr);
+ 
+       private:
+         struct FieldData
+diff --git a/qpdf/qtest/copy-annotations.test b/qpdf/qtest/copy-annotations.test
+index 15a5db1d..550d4bb3 100644
+--- a/qpdf/qtest/copy-annotations.test
++++ b/qpdf/qtest/copy-annotations.test
+@@ -14,7 +14,7 @@ cleanup();
+ 
+ my $td = new TestDriver('copy-annotations');
+ 
+-my $n_tests = 48;
++my $n_tests = 54;
+ 
+ $td->runtest("complex copy annotations",
+              {$td->COMMAND =>
+@@ -111,6 +111,34 @@ $td->runtest("page extraction with fields",
+ $td->runtest("check output",
+              {$td->FILE => "a.pdf"},
+              {$td->FILE => "fields-pages-out.pdf"});
++# The source has one text field with a separate widget on each of three pages.
++$td->runtest("copy pages with a shared field twice",
++             {$td->COMMAND => "qpdf --empty --pages one-field-three-pages.pdf 1,2,1,2 -- a.pdf"},
++             {$td->STRING => "", $td->EXIT_STATUS => 0});
++my $field_names = 'perl -ne "print if /fullname/"';
++my $customer = '        "fullname": "Customer",' . "\n";
++my $second_customer = '        "fullname": "Customer+1",' . "\n";
++$td->runtest("independent field per copy, shared across pages",
++             {$td->COMMAND => "qpdf --json --json-key=acroform a.pdf",
++              $td->FILTER => $field_names},
++             {$td->STRING => ($customer x 2) . ($second_customer x 2), $td->EXIT_STATUS => 0},
++             $td->NORMALIZE_NEWLINES);
++$td->runtest("copy shared fields from the primary input",
++             {$td->COMMAND => "qpdf one-field-three-pages.pdf --pages . 1,2,1,2 -- a.pdf"},
++             {$td->STRING => "", $td->EXIT_STATUS => 0});
++$td->runtest("copies from the primary keep their shared field",
++             {$td->COMMAND => "qpdf --json --json-key=acroform a.pdf",
++              $td->FILTER => $field_names},
++             {$td->STRING => ($customer x 2) . ($second_customer x 2), $td->EXIT_STATUS => 0},
++             $td->NORMALIZE_NEWLINES);
++$td->runtest("split two widgets of the same field into one file",
++             {$td->COMMAND => "qpdf --split-pages=2 one-field-three-pages.pdf split-out.pdf"},
++             {$td->STRING => "", $td->EXIT_STATUS => 0});
++$td->runtest("split pages keep their shared field",
++             {$td->COMMAND => "qpdf --json --json-key=acroform split-out-1-2.pdf",
++              $td->FILTER => $field_names},
++             {$td->STRING => $customer x 2, $td->EXIT_STATUS => 0},
++             $td->NORMALIZE_NEWLINES);
+ $td->runtest("page splitting with fields",
+              {$td->COMMAND =>
+                   "qpdf --static-id" .
+diff --git a/qpdf/qtest/qpdf/one-field-three-pages.pdf b/qpdf/qtest/qpdf/one-field-three-pages.pdf
+new file mode 100644
+index 0000000000000000000000000000000000000000..cc802e15fd04245213ec5a68dc5ee0e1f41b1655
+GIT binary patch
+literal 925
+zcmY!laB<T$)HCH$-T!^jKQ2QB1BLvgEG`=x1^tl9f>Z^4|D>$ol3WFSpVYkck_-i7
+zGfM@1x6GW9)FL3AlUS1KlA4^K0#xXy0G25#E>SQwR<N_<DlREXP0Z!0n6q_~fA%2<
+zfuryLio9R3JmvZfdxfT`B>_<`OKnB?qm8FFq^aKQ`1@_H&!nmeLHxQcXV1O4eSh}c
+zSYCPN6)7DIRy_ts9N0Moe<&)k6!u6Q_E2<`(AJO-T=dROxngo|;`4153;5otzo_Kj
+zVt=*kE4y)d?K!>F!n|U2VZketS8950nxr&6mv>L-*LQaPEcs^_XVtxZ_HoDGJ(X_1
+zw;Yka{wBGTcTf7Fk|LW)nm+rM3awk=v4nf`V*`O$?%9&*-^z}kE^7HXOZ?miIb%mY
+zSE*AHr9VuoHm@rA=D<4t1?%3amVsS&WLDfSOxyNIiT(b92s3q~B73VzQ!a#D&5PL*
+zbWTi#qjTDp(w>Vo>ULAU3H~;Hu-kEc<Symwg6frdcUx!taSGuLyz7_K|G_xO+@n@I
+zsLA`dc`1AG@i#(VreD;(jE%RZi(P%U@Y0_TM;5GAda+6)H}uN)a}R!9(~sR(#J&FR
+zm;XCmuje(}m;Pqb*!S;RYF-L7=z%OyWEvvJDl{GqkYWf^gAr0PAWDNVsTxd>G(Zws
+zL{MrPBAJ=vNM(@J7LZt!TdV*|q|W&{rMY><3MLBr0Y#}PnaL&jMGA&SK;J3ohbu%Y
+z7%CV6ajb%VP=0<1kZqt4q@W+1S(U0_XsV#^>7o#AV{BobVq}_}W|3r)Y?fweVQy|@
+zYH4a=k!om^nqp*`Y-eL^Xkut;X=G+<Y-(X?ZfR^}Y++(%WM*P)Y+-C<ZfR;4ixip_
+zbCQ!7nAF_Z>I6P^HgcXwR%!cj{>Kk?Vdlk(9_&*X7^)t!%;drd^Wu`kqLPZD)HE(L
+NV?!=gRabvEE&x!>S@-||
+
+literal 0
+HcmV?d00001
+
+-- 
+2.56.0.windows.4
+
+
+From 042fdc2d59537d1336ac38a4fb2773007e2b22ef Mon Sep 17 00:00:00 2001
+From: Don Yin <Don_Yin@outlook.com>
+Date: Sun, 25 Oct 2026 01:06:00 +0000
+Subject: [PATCH 3/9] I fixed password detection after trailing-data recovery
+
+I removed duplicate encryption initialization from xref recovery so invalid-password errors reached the caller. I added a regression using the existing encrypted fixture with trailing padding.
+
+I ran the reported PDF and the full CTest suite with native crypto.
+
+Signed-off-by: Don Yin <Don_Yin@outlook.com>
+(cherry picked from commit 52bec85dbadca556fa16169fa4690d618af8f0d5)
+---
+ libqpdf/QPDF_objects.cc          |  1 -
+ qpdf/qtest/check-encryption.test | 19 ++++++++++++++++++-
+ 2 files changed, 18 insertions(+), 2 deletions(-)
+
+diff --git a/libqpdf/QPDF_objects.cc b/libqpdf/QPDF_objects.cc
+index 9dc9662f..c4e459ac 100644
+--- a/libqpdf/QPDF_objects.cc
++++ b/libqpdf/QPDF_objects.cc
+@@ -398,7 +398,6 @@ Objects::reconstruct_xref(QPDFExc& e, bool found_startxref)
+                 if (qpdf.getRoot().getKey("/Pages").isDictionary()) {
+                     warn(damagedPDF(
+                         "", -1, "startxref was more than 1024 bytes before end of file"));
+-                    m->encp->initialize(qpdf);
+                     m->parsed = true;
+                     m->reconstructed_xref = false;
+                     return;
+diff --git a/qpdf/qtest/check-encryption.test b/qpdf/qtest/check-encryption.test
+index ac061b7a..61046651 100644
+--- a/qpdf/qtest/check-encryption.test
++++ b/qpdf/qtest/check-encryption.test
+@@ -2,6 +2,7 @@
+ require 5.008;
+ use warnings;
+ use strict;
++use File::Copy;
+ 
+ unshift(@INC, '.');
+ require qpdf_test_helpers;
+@@ -20,7 +21,7 @@ my @check_encryption_password = (
+     ["20-pages.pdf", "", 0, 0],
+     ["20-pages.pdf", "user", 0, 3],
+     );
+-my $n_tests = 3 * scalar(@check_encryption_password);
++my $n_tests = 3 * scalar(@check_encryption_password) + 1;
+ foreach my $d (@check_encryption_password)
+ {
+     my ($file, $pass, $is_encrypted, $requires_password) = @$d;
+@@ -33,6 +34,22 @@ foreach my $d (@check_encryption_password)
+                  {$td->STRING => "", $td->EXIT_STATUS => $requires_password});
+ }
+ 
++# Password errors from recovered cross-reference tables must not be swallowed.
++copy("20-pages.pdf", "a.pdf") or die;
++open(F, ">>a.pdf") or die;
++print F "\n" . (" " x 2048) . "\n";
++close(F);
++my $trailing_warnings = <<'EOF';
++WARNING: a.pdf: file is damaged
++WARNING: a.pdf: can't find startxref
++WARNING: a.pdf: Attempting to reconstruct cross-reference table
++WARNING: a.pdf: startxref was more than 1024 bytes before end of file
++EOF
++$td->runtest("requires password after trailing data",
++             {$td->COMMAND => "qpdf --requires-password a.pdf"},
++             {$td->STRING => $trailing_warnings, $td->EXIT_STATUS => 0},
++             $td->NORMALIZE_NEWLINES);
++
+ # Exercise reading password from file
+ open(F, ">args") or die;
+ print F "user\n";
+-- 
+2.56.0.windows.4
+
+
+From d818f38ca1ae3fc1ab7ea790861e2ec1b02c2f9a Mon Sep 17 00:00:00 2001
+From: MarkLee131 <kaixuan.li@ntu.edu.sg>
+Date: Thu, 23 Apr 2026 20:31:21 +0800
+Subject: [PATCH 4/9] Skip out-of-range object ids in Objects::compressible
+
+compressible() caches max_obj = qpdf.getObjectCount() and bounds-checks
+every object id during the graph walk. Any id outside that range
+triggered a std::logic_error that escaped QPDFWriter::write, outside
+the documented throw set.
+
+Dangling xref references and helper-mutated graphs both produce this
+case on malformed input. Consistent with the position in #514 that
+"assertions belong in test code", skip the object instead of throwing.
+The existing warning path already reports the underlying data loss.
+
+Fixes #1702.
+
+(cherry picked from commit c597ad4103a6ebce47c37947c4b54ad58f2d58bf)
+---
+ libqpdf/QPDF_objects.cc | 6 ++++--
+ 1 file changed, 4 insertions(+), 2 deletions(-)
+
+diff --git a/libqpdf/QPDF_objects.cc b/libqpdf/QPDF_objects.cc
+index c4e459ac..249daf1f 100644
+--- a/libqpdf/QPDF_objects.cc
++++ b/libqpdf/QPDF_objects.cc
+@@ -2094,8 +2094,10 @@ Objects::compressible()
+             QPDFObjGen og = obj.getObjGen();
+             const size_t id = toS(og.getObj() - 1);
+             if (id >= max_obj) {
+-                throw std::logic_error(
+-                    "unexpected object id encountered in getCompressibleObjGens");
++                // Object id is outside the xref-derived max. Can occur on damaged input with
++                // dangling references or after helpers mutate the graph. Skip rather than throwing
++                // an internal logic_error that escapes QPDFWriter::write.
++                continue;
+             }
+             if (visited[id]) {
+                 continue;
+-- 
+2.56.0.windows.4
+
+
+From 95afbadf603792ff58bc17a70ae8b0a9746995a8 Mon Sep 17 00:00:00 2001
+From: MarkLee131 <kaixuan.li@ntu.edu.sg>
+Date: Thu, 23 Apr 2026 20:30:40 +0800
+Subject: [PATCH 5/9] Clear Copier scratch state on unwind in copyForeignObject
+
+Copier::copied asserts visiting is empty on entry and relies on
+reserve_objects to leave it empty on normal exit. If any inner step
+throws (QPDFExc "Too many warnings - file is too badly damaged" during
+a damaged foreign dictionary walk is the easy repro), the matching
+visiting.erase calls are skipped and the set stays dirty. The next
+copyForeignObject on the same destination QPDF hits
+util::assertion(visiting.empty(), ...) and throws std::logic_error,
+which is outside the documented throw set (QPDFExc / runtime_error).
+
+Consumers that loop copyForeignObject / addPage and catch QPDFExc
+between iterations (pikepdf, PDFArranger, and QPDFJob.cc:1889/2083/2324
+internally) therefore terminate via std::terminate on a second call.
+
+Fix with a small RAII guard that clears visiting and to_copy on unwind
+so the Copier is always reusable after a partial call. The assertion
+is left in place as documentation.
+
+Same family of bug as #514; different state-leak path.
+
+(cherry picked from commit 5de5268b796aad216b0cb9ed001561ca9ad69873)
+---
+ libqpdf/QPDF.cc | 17 +++++++++++++++++
+ 1 file changed, 17 insertions(+)
+
+diff --git a/libqpdf/QPDF.cc b/libqpdf/QPDF.cc
+index 3e5c279c..29960b8b 100644
+--- a/libqpdf/QPDF.cc
++++ b/libqpdf/QPDF.cc
+@@ -480,6 +480,23 @@ Objects::Foreign::Copier::copied(QPDFObjectHandle const& foreign)
+     // Note that we explicitly allow use of copyForeignObject on page objects. It is a documented
+     // use case to copy pages this way if the intention is to not update the pages tree.
+ 
++    // Ensure per-call scratch state (visiting, to_copy) is cleared on unwind so that an exception
++    // thrown inside reserve_objects or replace_indirect_object cannot leave the Copier in a state
++    // that trips the assertion below on the next call. Without this guard a first
++    // copyForeignObject that fails mid-walk (for example with QPDFExc "Too many warnings") makes
++    // every subsequent copyForeignObject on the same destination throw std::logic_error, which
++    // is outside the documented throw set and terminates the caller.
++    struct ScopeClear
++    {
++        QPDFObjGen::set& v;
++        std::vector<QPDFObjectHandle>& tc;
++        ~ScopeClear()
++        {
++            v.clear();
++            tc.clear();
++        }
++    } _guard{visiting, to_copy};
++
+     util::assertion(
+         visiting.empty(), "obj_copier.visiting is not empty at the beginning of copyForeignObject");
+ 
+-- 
+2.56.0.windows.4
+
+
+From be76317a8e4b5d70bf0838528c092dd3639d8315 Mon Sep 17 00:00:00 2001
+From: trsno <17230640+trsno@users.noreply.github.com>
+Date: Thu, 3 Dec 2026 00:42:08 +0700
+Subject: [PATCH 6/9] Allow sparse object numbers in small files (#1804)
+
+The object id cap of file_size / 3 rejects valid files whose xref uses
+subsections or /Index with high object numbers. Keep the cap but never
+below 2^20 ids.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ libqpdf/QPDF_objects.cc | 11 ++++++++---
+ 1 file changed, 8 insertions(+), 3 deletions(-)
+
+diff --git a/libqpdf/QPDF_objects.cc b/libqpdf/QPDF_objects.cc
+index 249daf1f..1ac8caf0 100644
+--- a/libqpdf/QPDF_objects.cc
++++ b/libqpdf/QPDF_objects.cc
+@@ -235,9 +235,14 @@ Objects::parse(char const* password)
+     qpdf_offset_t end_offset = m->file->tell();
+     m->xref_table_max_offset = end_offset;
+     // Sanity check on object ids. All objects must appear in xref table / stream. In all realistic
+-    // scenarios at least 3 bytes are required.
+-    if (m->xref_table_max_id > m->xref_table_max_offset / 3) {
+-        m->xref_table_max_id = static_cast<int>(m->xref_table_max_offset / 3);
++    // scenarios at least 3 bytes are required for each object that is actually present, but
++    // object numbers may be sparse (xref subsections, /Index in xref streams), so a small valid
++    // file can use high object numbers (#1804). Allow at least sparse_id_floor ids regardless of
++    // the file size; tables sized by object id stay small at that bound.
++    constexpr qpdf_offset_t sparse_id_floor = 1 << 20;
++    auto max_id = std::max(m->xref_table_max_offset / 3, sparse_id_floor);
++    if (m->xref_table_max_id > max_id) {
++        m->xref_table_max_id = static_cast<int>(max_id);
+     }
+     qpdf_offset_t start_offset = (end_offset > 1054 ? end_offset - 1054 : 0);
+     PatternFinder sf(*this, &Objects::findStartxref);
+-- 
+2.56.0.windows.4
+
+
+From cd4b9ed4e79b7bb74b1a1edabbd0a4bf3afe3a91 Mon Sep 17 00:00:00 2001
+From: trsno <17230640+trsno@users.noreply.github.com>
+Date: Thu, 3 Dec 2026 00:42:13 +0700
+Subject: [PATCH 7/9] Use the catalog when the trailer and xref disagree on its
+ generation (#1782)
+
+If the xref lists the /Root object number with exactly one other
+generation, use the object whose header matches the trailer reference,
+or else the xref's object if it is a dictionary, with a warning.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ libqpdf/QPDF.cc              | 58 ++++++++++++++++++++++++++++++++++++
+ libqpdf/qpdf/QPDF_private.hh |  2 ++
+ 2 files changed, 60 insertions(+)
+
+diff --git a/libqpdf/QPDF.cc b/libqpdf/QPDF.cc
+index 29960b8b..d1e91c61 100644
+--- a/libqpdf/QPDF.cc
++++ b/libqpdf/QPDF.cc
+@@ -681,9 +681,67 @@ QPDF::getTrailer()
+     return m->trailer;
+ }
+ 
++// The trailer may point at the catalog with the wrong generation number while the xref lists that
++// object number with exactly one other generation (#1782). Every other reader uses that object, so
++// do the same rather than reject an otherwise valid file. This must run before the reference is
++// first resolved, because an unresolvable reference is cached as null.
++void
++Objects::fix_root_generation()
++{
++    auto ref = m->trailer.getKey("/Root");
++    if (!ref.isIndirect()) {
++        return;
++    }
++    auto og = ref.getObjGen();
++    if (m->xref_table.contains(og)) {
++        return;
++    }
++    auto it = m->xref_table.lower_bound(QPDFObjGen(og.getObj(), 0));
++    if (it == m->xref_table.end() || it->first.getObj() != og.getObj()) {
++        return;
++    }
++    auto next = std::next(it);
++    if (next != m->xref_table.end() && next->first.getObj() == og.getObj()) {
++        return; // more than one generation: ambiguous
++    }
++    auto listed = it->first;
++    auto entry = it->second;
++    if (entry.getType() == 1) {
++        // Which generation does the object itself carry? "<id> <gen> obj" at the offset.
++        char buf[64] = {};
++        m->file->seek(entry.getOffset(), SEEK_SET);
++        m->file->read(buf, sizeof(buf) - 1);
++        int id = 0, gen = -1;
++        if (std::sscanf(buf, "%d %d obj", &id, &gen) == 2 && id == og.getObj() &&
++            gen == og.getGen()) {
++            // The object header agrees with the trailer; the xref's generation is the wrong one.
++            m->xref_table.erase(it);
++            m->xref_table.emplace(og, entry);
++            warn(damagedPDF(
++                "",
++                -1,
++                "xref lists the catalog as " + listed.unparse(' ') + ", but the object is " +
++                    og.unparse(' ') + "; using the object"));
++            return;
++        }
++    }
++    auto candidate = qpdf.getObject(listed);
++    if (candidate.isDictionary()) {
++        warn(damagedPDF(
++            "",
++            -1,
++            "trailer /Root is " + og.unparse(' ') + ", but the xref has object " +
++                listed.unparse(' ') + "; using that as the catalog"));
++        m->trailer.replaceKey("/Root", candidate);
++    }
++}
++
+ QPDFObjectHandle
+ QPDF::getRoot()
+ {
++    if (!m->objects.root_checked()) {
++        m->objects.fix_root_generation();
++    }
+     Dictionary Root = m->trailer["/Root"];
+     if (!Root) {
+         throw m->c.damagedPDF("", -1, "unable to find /Root dictionary");
+diff --git a/libqpdf/qpdf/QPDF_private.hh b/libqpdf/qpdf/QPDF_private.hh
+index 73a09ca2..e0be1071 100644
+--- a/libqpdf/qpdf/QPDF_private.hh
++++ b/libqpdf/qpdf/QPDF_private.hh
+@@ -1083,6 +1083,8 @@ class QPDF::Doc::Objects: Common
+         root_checked_ = val;
+     }
+ 
++    void fix_root_generation();
++
+     void parse(char const* password);
+     std::shared_ptr<QPDFObject> const& resolve(QPDFObjGen og);
+     void inParse(bool);
+-- 
+2.56.0.windows.4
+
+
+From a7943149e8cbcec4a9fb0bf8b2c28120d37bff89 Mon Sep 17 00:00:00 2001
+From: trsno <17230640+trsno@users.noreply.github.com>
+Date: Thu, 3 Dec 2026 02:50:20 +0700
+Subject: [PATCH 8/9] Scope the sparse object id allowance to ids an xref
+ section lists (#1804)
+
+Keep the file_size / 3 cap for everything else, so damaged files still
+get their impossibly-large-id warnings: allow up to 2^20 for ids listed
+in an xref table subsection or the xref stream itself, and up to the
+stream's /Size for its entries.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ libqpdf/QPDF_objects.cc      | 64 +++++++++++++++++++++++++++++-------
+ libqpdf/qpdf/QPDF_private.hh |  2 ++
+ 2 files changed, 54 insertions(+), 12 deletions(-)
+
+diff --git a/libqpdf/QPDF_objects.cc b/libqpdf/QPDF_objects.cc
+index 1ac8caf0..e1bf40c5 100644
+--- a/libqpdf/QPDF_objects.cc
++++ b/libqpdf/QPDF_objects.cc
+@@ -235,14 +235,10 @@ Objects::parse(char const* password)
+     qpdf_offset_t end_offset = m->file->tell();
+     m->xref_table_max_offset = end_offset;
+     // Sanity check on object ids. All objects must appear in xref table / stream. In all realistic
+-    // scenarios at least 3 bytes are required for each object that is actually present, but
+-    // object numbers may be sparse (xref subsections, /Index in xref streams), so a small valid
+-    // file can use high object numbers (#1804). Allow at least sparse_id_floor ids regardless of
+-    // the file size; tables sized by object id stay small at that bound.
+-    constexpr qpdf_offset_t sparse_id_floor = 1 << 20;
+-    auto max_id = std::max(m->xref_table_max_offset / 3, sparse_id_floor);
+-    if (m->xref_table_max_id > max_id) {
+-        m->xref_table_max_id = static_cast<int>(max_id);
++    // scenarios at least 3 bytes are required. Object numbers listed explicitly by a well-formed
++    // xref section may be higher (see listed_id_limit).
++    if (m->xref_table_max_id > m->xref_table_max_offset / 3) {
++        m->xref_table_max_id = static_cast<int>(m->xref_table_max_offset / 3);
+     }
+     qpdf_offset_t start_offset = (end_offset > 1054 ? end_offset - 1054 : 0);
+     PatternFinder sf(*this, &Objects::findStartxref);
+@@ -305,6 +301,34 @@ Objects::inParse(bool v)
+     m->in_parse = v;
+ }
+ 
++namespace
++{
++    // Object ids that a well-formed xref section lists explicitly may be far above the
++    // file-size-based limit (#1804), but never above this.
++    constexpr int sparse_id_floor = 1 << 20;
++
++    // Sets the limit for ids listed by the xref section being read, and clears it after.
++    struct ListingLimit
++    {
++        ListingLimit(int& v, int limit) :
++            v(v)
++        {
++            v = limit;
++        }
++        ~ListingLimit()
++        {
++            v = 0;
++        }
++        int& v;
++    };
++} // namespace
++
++int
++Objects::listed_id_limit() const
++{
++    return std::max(m->xref_table_max_id, m->xref_listing_limit);
++}
++
+ void
+ Objects::setTrailer(QPDFObjectHandle obj)
+ {
+@@ -822,6 +846,8 @@ Objects::read_xrefTable(qpdf_offset_t xref_offset)
+             throw damagedPDF("xref table", "xref syntax invalid");
+         }
+         m->file->seek(m->file->getLastOffset() + bytes, SEEK_SET);
++        // A subsection lists its object numbers explicitly, so they may be sparse (#1804).
++        ListingLimit listing(m->xref_listing_limit, sparse_id_floor);
+         for (qpdf_offset_t i = obj; i - num < obj; ++i) {
+             if (i == 0) {
+                 // This is needed by checkLinearization()
+@@ -1068,6 +1094,11 @@ Objects::processXRefStream(
+     // Actual size vs. expected size check above ensures that we will not overflow any buffers here.
+     // We know that entry_size * num_entries is less or equal to the size of the buffer.
+     auto p = bp->getBuffer();
++    // Entries are listed explicitly (with /Index, possibly sparse; #1804), up to /Size.
++    ListingLimit listing(
++        m->xref_listing_limit,
++        static_cast<int>(std::min<long long>(
++            dict.getKey("/Size").getIntValueAsInt(), sparse_id_floor)));
+     for (auto [obj, sec_entries]: indx) {
+         // Process a subsection.
+         for (int i = 0; i < sec_entries; ++i) {
+@@ -1143,7 +1174,8 @@ Objects::insertXrefEntry(int obj, int f0, qpdf_offset_t f1, int f2)
+         return;
+     }
+ 
+-    if (!(obj > 0 && obj <= m->xref_table_max_id && 0 <= f2 && new_gen < 65535)) {
++    auto max_id = listed_id_limit();
++    if (!(obj > 0 && obj <= max_id && 0 <= f2 && new_gen < 65535)) {
+         // We are ignoring invalid objgens. Most will arrive here from xref reconstruction. There
+         // is probably no point having another warning but we could count invalid items in order to
+         // decide when to give up.
+@@ -1161,7 +1193,7 @@ Objects::insertXrefEntry(int obj, int f0, qpdf_offset_t f1, int f2)
+                 damagedPDF("xref stream", "self-referential object stream " + std::to_string(obj)));
+             return;
+         }
+-        if (f1 > m->xref_table_max_id) {
++        if (f1 > max_id) {
+             // ignore impossibly large object stream ids
+             warn(damagedPDF(
+                 "xref stream",
+@@ -1196,7 +1228,7 @@ Objects::insertXrefEntry(int obj, int f0, qpdf_offset_t f1, int f2)
+ void
+ Objects::insertFreeXrefEntry(QPDFObjGen og)
+ {
+-    if (!m->xref_table.contains(og) && og.getObj() <= m->xref_table_max_id) {
++    if (!m->xref_table.contains(og) && og.getObj() <= listed_id_limit()) {
+         m->deleted_objects.insert(og.getObj());
+     }
+ }
+@@ -1523,7 +1555,15 @@ Objects::read_object_start(qpdf_offset_t offset)
+     }
+     int objid = QUtil::string_to_int(tobjid.getValue().c_str());
+     int generation = QUtil::string_to_int(tgen.getValue().c_str());
+-    if (objid <= 0 || objid >= m->xref_table_max_id || generation < 0 || generation >= 65535) {
++    // Objects listed by the xref may have high, sparse ids (#1804); so may the xref stream that
++    // lists them, which is read before its /Size is known.
++    auto max_id = m->xref_table_max_id;
++    if (m->in_read_xref_stream) {
++        max_id = std::max(max_id, static_cast<int>(sparse_id_floor));
++    } else if (!m->xref_table.empty()) {
++        max_id = std::max(max_id, m->xref_table.rbegin()->first.getObj() + 1);
++    }
++    if (objid <= 0 || objid >= max_id || generation < 0 || generation >= 65535) {
+         throw damagedPDF(
+             offset,
+             "object " + std::to_string(objid) + " " + std::to_string(generation) +
+diff --git a/libqpdf/qpdf/QPDF_private.hh b/libqpdf/qpdf/QPDF_private.hh
+index e0be1071..6b6299a2 100644
+--- a/libqpdf/qpdf/QPDF_private.hh
++++ b/libqpdf/qpdf/QPDF_private.hh
+@@ -1084,6 +1084,7 @@ class QPDF::Doc::Objects: Common
+     }
+ 
+     void fix_root_generation();
++    int listed_id_limit() const;
+ 
+     void parse(char const* password);
+     std::shared_ptr<QPDFObject> const& resolve(QPDFObjGen og);
+@@ -1311,6 +1312,7 @@ class QPDF::Members: Doc
+     std::vector<QPDFExc> warnings;
+     bool reconstructed_xref{false};
+     bool in_read_xref_stream{false};
++    int xref_listing_limit{0};
+     bool fixed_dangling_refs{false};
+     bool in_parse{false};
+     bool parsed{false};
+-- 
+2.56.0.windows.4
+
+
+From b2c5bedcba7e2ff969f647518943fab337260029 Mon Sep 17 00:00:00 2001
+From: trsno <17230640+trsno@users.noreply.github.com>
+Date: Thu, 3 Dec 2026 02:50:22 +0700
+Subject: [PATCH 9/9] Skip the /Root generation fix when there is no trailer
+ dictionary
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ libqpdf/QPDF.cc | 3 +++
+ 1 file changed, 3 insertions(+)
+
+diff --git a/libqpdf/QPDF.cc b/libqpdf/QPDF.cc
+index d1e91c61..c641bcd7 100644
+--- a/libqpdf/QPDF.cc
++++ b/libqpdf/QPDF.cc
+@@ -688,6 +688,9 @@ QPDF::getTrailer()
+ void
+ Objects::fix_root_generation()
+ {
++    if (!m->trailer.isDictionary()) {
++        return;
++    }
+     auto ref = m->trailer.getKey("/Root");
+     if (!ref.isIndirect()) {
+         return;
+-- 
+2.56.0.windows.4
+

@@ -104,7 +104,13 @@ internal static class NilesoftShell
             new("mediainfo", "MediaInfo", Find: "MediaInfo"),
             new("open_with_app", "\"Open with …\" items from apps (Open with Code, …)", Find: "Open with"),
         }),
+        ("Added by aestoys", new Item[]
+        {
+            new(RotateKey, "Rotate (images and PDFs, in place)", Default: MenuVisibility.ShiftOnly),
+        }),
     };
+
+    private const string RotateKey = "aestoys_rotate";
 
     private const string Clsid = "{BAE3934B-8A6A-4BFB-81BD-3FC599A1BAF1}";
     // Folder extensions role: Explorer loads every Drive\shellex\FolderExtensions DLL while it starts,
@@ -211,6 +217,20 @@ internal static class NilesoftShell
         sb.AppendLine("// Written by aestoys from its Context menu settings. Changes here are overwritten;");
         sb.AppendLine("// put your own rules in shell.nss.");
         var all = Catalog.SelectMany(g => g.Items).ToList();
+        var rotate = Visibility(s, all.First(i => i.Key == RotateKey));
+        if (rotate != MenuVisibility.Hidden)
+        {
+            // aestoys.exe --rotate does the work (Features/Tools/Rotate.cs); angles are clockwise.
+            string exe = Environment.ProcessPath ?? "aestoys.exe";
+            string vis = rotate == MenuVisibility.ShiftOnly ? " vis=key.shift()" : "";
+            string find = string.Join("|", Rotate.ImageExtensions.Append(".pdf"));
+            sb.AppendLine().AppendLine("// Rotate images and PDFs in place");
+            sb.AppendLine($"menu(type='file' mode=\"multiple\" find='{find}'{vis} title='Rotate' image=icon.rotate_right)");
+            sb.AppendLine("{");
+            foreach (var (title, icon, angle) in new[] { ("90° right (clockwise)", "rotate_right", 90), ("90° left (counter-clockwise)", "rotate_left", 270), ("180°", "refresh", 180) })
+                sb.AppendLine($"	item(title='{title}' image=icon.{icon} cmd='{exe}' args='--rotate {angle} @sel(true, \" \")')");
+            sb.AppendLine("}");
+        }
         foreach (var (mode, rule) in new[] { (MenuVisibility.ShiftOnly, "modify"), (MenuVisibility.Hidden, "remove") })
         {
             var items = all.Where(i => Visibility(s, i) == mode).ToList();

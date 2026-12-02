@@ -54,6 +54,7 @@ internal static class AboutSection
         new("Svg.Skia", "https://github.com/wieslawsoltes/Svg.Skia", "Wiesław Šoltés", "MIT (Svg.Custom: MS-PL)", "SVG previews and thumbnails."),
         new("SkiaSharp", "https://github.com/mono/SkiaSharp", "Microsoft", "MIT", "Drawing for the SVG, STL, G-code and QOI previews and thumbnails."),
         new("Microsoft.Data.Sqlite", "https://github.com/dotnet/efcore", "Microsoft", "MIT", "The clipboard history database, with SQLitePCLRaw by Eric Sink (Apache-2.0) and SQLite."),
+        new("qpdf", "https://github.com/qpdf/qpdf", "Jay Berkenbilt and contributors", "Apache-2.0", "Shipped as qpdf.exe; turns PDF pages for the right-click Rotate menu without re-rendering them. Built from current source with open bug-fix pull requests and two fixes of aestoys' own (Native\\qpdf\\PATCHES.md). It contains zlib (zlib licence) and libjpeg-turbo (BSD-style/IJG)."),
         new("WebView2", "https://aka.ms/webview", "Microsoft", null, "Shows Markdown and source code previews."),
         new("windows-rs", "https://github.com/microsoft/windows-rs", "Microsoft", null, "Windows API bindings for Compact File Explorer (Rust)."),
         new("QOI", "https://qoiformat.org", "", null, "The \"Quite OK Image\" format, decoded by aestoys' own reader for previews and thumbnails."),

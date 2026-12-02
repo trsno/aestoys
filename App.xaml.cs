@@ -79,6 +79,16 @@ public partial class App : Application
 
     protected override void OnStartup(StartupEventArgs e)
     {
+        // --rotate 90|180|270 <files>: the right-click Rotate menu; rotates and quits, no tray instance.
+        int rotIdx = Array.FindIndex(e.Args, a => a.Equals("--rotate", StringComparison.OrdinalIgnoreCase));
+        if (rotIdx >= 0)
+        {
+            int code = 1;
+            try { code = Features.Tools.Rotate.Run(e.Args.Skip(rotIdx + 1)); } catch (Exception ex) { Log("rotate: " + ex); }
+            Shutdown(code);
+            return;
+        }
+
         // File Locksmith runs as its own short-lived window, separate from the tray instance.
         int lockIdx = Array.FindIndex(e.Args, a => a.Equals("--locksmith", StringComparison.OrdinalIgnoreCase));
         if (lockIdx >= 0)
