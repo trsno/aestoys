@@ -218,7 +218,10 @@ public sealed class ToolsPage : Page
                     }
                 }
                 body.Children.Add(Switch("Hide greyed-out items", () => T.ContextMenu.HideDisabledItems, v => T.ContextMenu.HideDisabledItems = v));
-                body.Children.Add(Action("Renames, submenus, icons and theme", "Edit shell.nss", () =>
+                body.Children.Add(MenuRenames());
+                body.Children.Add(MenuMoves());
+                body.Children.Add(MenuSubmenus());
+                body.Children.Add(Action("Icons, theme and your own rules", "Edit shell.nss", () =>
                 {
                     if (System.IO.File.Exists(Features.Tools.NilesoftShell.ConfigPath))
                         System.Diagnostics.Process.Start("notepad.exe", $"\"{Features.Tools.NilesoftShell.ConfigPath}\"");
@@ -400,6 +403,137 @@ public sealed class ToolsPage : Page
         var t = new System.Windows.Controls.TextBox { Width = width, Text = get(), VerticalAlignment = VerticalAlignment.Center };
         t.TextChanged += (_, _) => { if (t.Text != get()) ChangedSoon(() => set(t.Text), 800); };
         return Row(label, t);
+    }
+
+    // ------------------------------------------------------------------ context menu: renames, moves, submenus
+
+    private static readonly string[] PlaceNames = { "Right after", "Right before", "At the top", "At the bottom" };
+    private static readonly string[] TargetNames = { "Every menu", "Files", "Folders", "Drives", "Folder background" };
+    private const string TitleHelp = "A title matches anywhere in an item's title; put it in double quotes (\"Copy\") to match only that exact title. Titles are matched after renames, without the & access-key marker.";
+
+    private UIElement MenuRenames() => MenuList("Renames", "Give items a new title.",
+        () => T.ContextMenu.Renames, () => new MenuRename(), r => Cols(
+            (Field("Title now", () => r.Find, v => r.Find = v), Star),
+            (Arrow(), GridLength.Auto),
+            (Field("New title", () => r.Title, v => r.Title = v), Star)));
+
+    private UIElement MenuMoves() => MenuList("Moves", "Move items to the top or bottom, or next to another item. " + TitleHelp,
+        () => T.ContextMenu.Moves, () => new MenuMove(), m =>
+        {
+            var anchor = Field("Next to this item", () => m.Anchor, v => m.Anchor = v);
+            anchor.IsEnabled = m.Place is MenuPlace.After or MenuPlace.Before;
+            var p = new StackPanel();
+            p.Children.Add(Cols(
+                (Field("Item", () => m.Find, v => m.Find = v), Star),
+                (Pick(TargetNames, () => (int)m.Target, v => m.Target = (MenuTarget)v), GridLength.Auto)));
+            var where = Cols(
+                (Pick(PlaceNames, () => (int)m.Place, v => { m.Place = (MenuPlace)v; anchor.IsEnabled = v < 2; }), GridLength.Auto),
+                (anchor, Star));
+            where.Margin = new Thickness(0, 6, 0, 0);
+            p.Children.Add(where);
+            return p;
+        });
+
+    private UIElement MenuSubmenus() => MenuList("Submenus",
+        "Gather items into a submenu of your own, one item title per line. \"MEGA > Upload to MEGA\" takes an item out of an app's own submenu (MEGA), which is then removed. "
+        + "The icon is a Segoe Fluent Icons code, such as E83D. A submenu placed next to another of these submenus must be listed after it.",
+        () => T.ContextMenu.Submenus, () => new MenuSubmenu(), m =>
+        {
+            var anchor = Field("Next to this item", () => m.Anchor, v => m.Anchor = v);
+            anchor.IsEnabled = m.Place is MenuPlace.After or MenuPlace.Before;
+            var shift = new CheckBox { Content = "Only with Shift", IsChecked = m.ShiftOnly, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(6, 0, 6, 0) };
+            shift.Checked += (_, _) => Changed(() => m.ShiftOnly = true);
+            shift.Unchecked += (_, _) => Changed(() => m.ShiftOnly = false);
+            var items = Field("Items, one title per line", () => string.Join("\r\n", m.Items),
+                v => m.Items = v.Split('\n').Select(l => l.Trim()).Where(l => l.Length > 0).ToList());
+            items.AcceptsReturn = true;
+            items.TextWrapping = TextWrapping.NoWrap;
+            items.MinHeight = 64;
+            items.Margin = new Thickness(0, 6, 6, 0);
+            var p = new StackPanel();
+            p.Children.Add(Cols(
+                (Field("Submenu title", () => m.Title, v => m.Title = v), Star),
+                (Field("Icon", () => m.Icon, v => m.Icon = v, 72), GridLength.Auto),
+                (shift, GridLength.Auto)));
+            var where = Cols(
+                (Pick(PlaceNames, () => (int)m.Place, v => { m.Place = (MenuPlace)v; anchor.IsEnabled = v < 2; }), GridLength.Auto),
+                (anchor, Star));
+            where.Margin = new Thickness(0, 6, 0, 0);
+            p.Children.Add(where);
+            p.Children.Add(items);
+            return p;
+        });
+
+    private static readonly GridLength Star = new(1, GridUnitType.Star);
+
+    /// <summary>An editable list: a heading, a note, one row per entry with a remove button, and Add.</summary>
+    private UIElement MenuList<TItem>(string heading, string note, Func<List<TItem>> list, Func<TItem> create, Func<TItem, UIElement> row)
+    {
+        var outer = new StackPanel();
+        var h = new TextBlock { Text = heading, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 12, 0, 2) };
+        h.SetResourceReference(TextBlock.ForegroundProperty, "TextFillColorPrimaryBrush");
+        outer.Children.Add(h);
+        outer.Children.Add(Note(note));
+        var rows = new StackPanel();
+        outer.Children.Add(rows);
+        void Rebuild()
+        {
+            rows.Children.Clear();
+            foreach (var entry in list().ToList())
+            {
+                var e = entry;
+                var g = new Grid { Margin = new Thickness(0, 4, 0, 8) };
+                g.ColumnDefinitions.Add(new ColumnDefinition { Width = Star });
+                g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                g.Children.Add(row(e));
+                var del = new Wpf.Ui.Controls.Button { Icon = new SymbolIcon(SymbolRegular.Delete24), ToolTip = "Remove", VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 5, 0, 0) };
+                del.Click += (_, _) => { Changed(() => list().Remove(e)); Rebuild(); };
+                Grid.SetColumn(del, 1);
+                g.Children.Add(del);
+                rows.Children.Add(g);
+            }
+        }
+        Rebuild();
+        _sync.Add(Rebuild);
+        var add = new Wpf.Ui.Controls.Button { Content = "Add", Icon = new SymbolIcon(SymbolRegular.Add24), Margin = new Thickness(0, 4, 0, 4) };
+        add.Click += (_, _) => { Changed(() => list().Add(create())); Rebuild(); };   // an empty row writes no rule
+        outer.Children.Add(add);
+        return outer;
+    }
+
+    private static Grid Cols(params (UIElement Element, GridLength Width)[] cells)
+    {
+        var g = new Grid();
+        for (int i = 0; i < cells.Length; i++)
+        {
+            g.ColumnDefinitions.Add(new ColumnDefinition { Width = cells[i].Width });
+            Grid.SetColumn(cells[i].Element, i);
+            g.Children.Add(cells[i].Element);
+        }
+        return g;
+    }
+
+    private static TextBlock Arrow()
+    {
+        var t = new TextBlock { Text = "→", VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 6, 0) };
+        t.SetResourceReference(TextBlock.ForegroundProperty, "TextFillColorSecondaryBrush");
+        return t;
+    }
+
+    private Wpf.Ui.Controls.TextBox Field(string placeholder, Func<string> get, Action<string> set, double width = double.NaN)
+    {
+        var t = new Wpf.Ui.Controls.TextBox { PlaceholderText = placeholder, Text = get(), Width = width, MinWidth = 60, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 0, 6, 0) };
+        t.TextChanged += (_, _) => { if (t.Text != get()) ChangedSoon(() => set(t.Text), 800); };
+        return t;
+    }
+
+    private ComboBox Pick(IReadOnlyList<string> options, Func<int> get, Action<int> set)
+    {
+        var c = new ComboBox { Width = 150, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 0, 6, 0) };
+        foreach (var o in options) c.Items.Add(o);
+        c.SelectedIndex = Math.Clamp(get(), 0, options.Count - 1);
+        c.SelectionChanged += (_, _) => { if (c.SelectedIndex >= 0) Changed(() => set(c.SelectedIndex)); };
+        return c;
     }
 
     private static UIElement Action(string label, string button, Action click)

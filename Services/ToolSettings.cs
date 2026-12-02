@@ -253,6 +253,49 @@ public sealed class ContextMenuSettings
     /// <summary>Per menu item (NilesoftShell.Catalog keys); missing = shown.</summary>
     public Dictionary<string, MenuVisibility> Items { get; set; } = new();
     public bool HideDisabledItems { get; set; } = false;
+    /// <summary>Items given a new title, in order.</summary>
+    public List<MenuRename> Renames { get; set; } = new();
+    /// <summary>Items moved to the top or bottom, or next to another item, in order.</summary>
+    public List<MenuMove> Moves { get; set; } = new();
+    /// <summary>Submenus aestoys makes and fills with existing items, in order (a submenu placed
+    /// next to another one must come after it).</summary>
+    public List<MenuSubmenu> Submenus { get; set; } = new();
+    /// <summary>Set once the renames, moves and submenus in shell.nss were taken into the lists above.</summary>
+    public bool ScriptRulesImported { get; set; } = false;
+}
+
+/// <summary>Where an item or submenu goes: at the top or bottom, or right after or before <c>Anchor</c>.</summary>
+public enum MenuPlace { After, Before, Top, Bottom }
+
+/// <summary>Which menus a move applies to (Shell's type=).</summary>
+public enum MenuTarget { All, Files, Folders, Drives, Background }
+
+/// <summary>Titles match anywhere in the item's title; in double quotes ("Copy") only the exact title.</summary>
+public sealed class MenuRename
+{
+    public string Find { get; set; } = "";
+    public string Title { get; set; } = "";
+}
+
+public sealed class MenuMove
+{
+    public string Find { get; set; } = "";
+    public MenuPlace Place { get; set; } = MenuPlace.After;
+    public string Anchor { get; set; } = "";
+    public MenuTarget Target { get; set; } = MenuTarget.All;
+}
+
+public sealed class MenuSubmenu
+{
+    public string Title { get; set; } = "";
+    /// <summary>Segoe Fluent Icons code point in hex (E83D), or empty for none.</summary>
+    public string Icon { get; set; } = "";
+    public bool ShiftOnly { get; set; } = true;
+    public MenuPlace Place { get; set; } = MenuPlace.After;
+    public string Anchor { get; set; } = "";
+    /// <summary>Item titles to move in. "Parent > Item" takes the item out of another submenu
+    /// (an app's own, e.g. "MEGA > Upload to MEGA"), and that submenu is then removed.</summary>
+    public List<string> Items { get; set; } = new();
 }
 
 /// <summary>Experimental: one-row File Explorer header (Features.Tools.CompactExplorer). The layout

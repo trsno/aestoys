@@ -4,6 +4,7 @@ using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Text.RegularExpressions;
 using Aestoys.Services;
 using Microsoft.Win32;
 
@@ -149,6 +150,7 @@ internal static class NilesoftShell
     public static void Apply(AppSettings settings)
     {
         var s = settings.Tools.ContextMenu;
+        if (ImportScriptRules(s)) settings.Save();
         if (!s.Enabled)
         {
             if (IsRegisteredForUser()) Unregister();
@@ -227,9 +229,176 @@ internal static class NilesoftShell
             if (partial.Count > 0) sb.AppendLine($"{rule}(mode=mode.multiple{where} find='{string.Join("|", partial)}'{tail})");
             foreach (var f in exact) sb.AppendLine($"{rule}(mode=mode.multiple{where} find='{f}'{tail})");
         }
+        var renames = s.Renames.Where(r => Clean(r.Find).Length > 0 && Clean(r.Title).Length > 0).ToList();
+        if (renames.Count > 0)
+        {
+            sb.AppendLine().AppendLine("// Renames");
+            // An item that's Shift-only by its old title stays so under the new one (Play with MPC-HC → Play).
+            var shiftFinds = all.Where(i => i.Find is not null && !i.Find.StartsWith('"') && Visibility(s, i) == MenuVisibility.ShiftOnly).Select(i => i.Find!).ToList();
+            foreach (var r in renames)
+            {
+                bool shiftOnly = shiftFinds.Any(f => Clean(r.Find).Contains(f, StringComparison.OrdinalIgnoreCase));
+                sb.AppendLine($"modify(find='{Clean(r.Find)}' title='{Clean(r.Title)}'{(shiftOnly ? " vis=key.shift()" : "")})");
+            }
+        }
+        var moves = s.Moves.Where(m => Clean(m.Find).Length > 0 && Pos(m.Place, m.Anchor) is not null).ToList();
+        if (moves.Count > 0)
+        {
+            sb.AppendLine().AppendLine("// Moves");
+            foreach (var m in moves) sb.AppendLine($"modify({TypeOf(m.Target)}find='{Clean(m.Find)}' pos={Pos(m.Place, m.Anchor)})");
+        }
+        foreach (var m in s.Submenus)
+        {
+            string title = Clean(m.Title), pos = Pos(m.Place, m.Anchor) ?? "\"bottom\"";
+            if (title.Length == 0) continue;
+            sb.AppendLine().AppendLine($"// Submenu {title}");
+            string vis = m.ShiftOnly ? " vis=key.shift()" : "";
+            string icon = IsIcon(m.Icon) ? $" image=image.segoe(\\u{m.Icon.Trim().ToUpperInvariant()})" : "";
+            sb.AppendLine($"menu(mode=mode.multiple title='{title}'{vis} pos={pos}{icon}) {{}}");
+            var parents = new List<string>();
+            foreach (var raw in m.Items)
+            {
+                var (parent, item) = SplitItem(raw);
+                if (item.Length == 0) continue;
+                string inside = parent.Length > 0 ? $" in='{parent}'" : "";
+                sb.AppendLine($"modify(find='{item}'{inside} menu='{title}')");
+                if (parent.Length > 0 && !parents.Contains(parent, StringComparer.OrdinalIgnoreCase)) parents.Add(parent);
+            }
+            foreach (var p in parents) sb.AppendLine($"remove(find='\"{p}\"')");
+        }
         if (s.HideDisabledItems)
             sb.AppendLine().AppendLine("// Greyed-out items").AppendLine("modify(mode=mode.multiple where=this.disabled vis=vis.remove)");
         return sb.ToString();
+    }
+
+    /// <summary>Text for a single-quoted Shell string: no quote of that kind, no line breaks.</summary>
+    private static string Clean(string? t) => (t ?? "").Replace("'", "").Replace("\r", "").Replace("\n", "").Trim();
+
+    private static bool IsIcon(string? hex) => (hex ?? "").Trim() is { Length: 4 } h && h.All(Uri.IsHexDigit);
+
+    /// <summary>"Parent > Item" → (Parent, Item); a plain title has no parent.</summary>
+    public static (string Parent, string Item) SplitItem(string raw)
+    {
+        int gt = raw.IndexOf('>');
+        return gt < 0 ? ("", Clean(raw)) : (Clean(raw[..gt]), Clean(raw[(gt + 1)..]));
+    }
+
+    private static string TypeOf(MenuTarget t) => t switch
+    {
+        MenuTarget.Files => "type=\"file\" ",
+        MenuTarget.Folders => "type=\"dir\" ",
+        MenuTarget.Drives => "type=\"drive\" ",
+        MenuTarget.Background => "type=\"back\" ",
+        _ => "",
+    };
+
+    /// <summary>Shell's pos= value. indexof(title, 1) is right after that item, 0 right before it
+    /// (never arithmetic on indexof: it breaks the value and the item drops to the bottom).</summary>
+    private static string? Pos(MenuPlace place, string anchor) => place switch
+    {
+        MenuPlace.Top => "\"top\"",
+        MenuPlace.Bottom => "\"bottom\"",
+        _ when Clean(anchor).Length == 0 => null,
+        MenuPlace.After => $"indexof('{Clean(anchor)}', 1)",
+        _ => $"indexof('{Clean(anchor)}', 0)",
+    };
+
+    // ------------------------------------------------------------------ taking rules out of shell.nss
+
+    private static readonly RegexOptions Rx = RegexOptions.CultureInvariant;
+    private const string PosRx = @"pos=(?:""(?<edge>top|bottom)""|indexof\('(?<anchor>[^']+)'(?:,\s*(?<off>\d))?\))";
+    private static readonly Regex RenameLine = new(@"^modify\(find=(?:'(?<f>[^']+)'|""(?<f>[^""]+)"")\s+title='(?<t>[^']+)'(?:\s+vis=key\.shift\(\))?\)\s*(//.*)?$", Rx);
+    private static readonly Regex MoveLine = new(@"^modify\((?:type=""(?<type>file|dir|drive|back)""\s+)?(?:find=(?:'(?<f>[^']+)'|""(?<f>[^""]+)"")|where=this\.id\(id\.(?<id>\w+)\))\s+" + PosRx + @"\)\s*(//.*)?$", Rx);
+    private static readonly Regex MenuLine = new(@"^menu\(mode=mode\.multiple\s+title='(?<t>[^']+)'(?<shift>\s+vis=key\.shift\(\))?\s+" + PosRx + @"(?:\s+image=image\.segoe\(\\u(?<icon>[0-9A-Fa-f]{4})\))?\)\s*\{\s*\}\s*(//.*)?$", Rx);
+    private static readonly Regex MenuItemLine = new(@"^modify\(find='(?<f>[^']+)'(?:\s+in='(?<in>[^']+)')?\s+menu='(?<m>[^']+)'\)\s*(//.*)?$", Rx);
+    private static readonly Regex RemoveParentLine = new(@"^remove\(find='""(?<p>[^""]+)""'\)\s*(//.*)?$", Rx);
+
+    /// <summary>
+    /// Once: renames, moves and empty submenus written in shell.nss by hand (as the installed Nilesoft
+    /// had them) become settings, and those lines leave shell.nss so they don't apply twice. Lines
+    /// in other shapes stay in shell.nss. A copy of the old file is kept next to it.
+    /// </summary>
+    private static bool ImportScriptRules(ContextMenuSettings s)
+    {
+        if (s.ScriptRulesImported || !File.Exists(ConfigPath)) return false;
+        s.ScriptRulesImported = true;
+        string text = File.ReadAllText(ConfigPath);
+        string nl = text.Contains("\r\n") ? "\r\n" : "\n";
+        var lines = text.Split('\n').Select(l => l.TrimEnd('\r')).ToList();
+        var taken = new bool[lines.Count];
+        var menus = new Dictionary<string, MenuSubmenu>(StringComparer.OrdinalIgnoreCase);
+        var parents = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        int depth = 0;
+        for (int i = 0; i < lines.Count; i++)
+        {
+            string l = lines[i].Trim();
+            bool top = depth == 0;
+            depth += l.Count(c => c == '{') - l.Count(c => c == '}');
+            if (!top || l.Length == 0 || l.StartsWith("//")) continue;   // inside settings{} or a menu body
+            Match m;
+            if ((m = RenameLine.Match(l)).Success)
+                s.Renames.Add(new MenuRename { Find = m.Groups["f"].Value, Title = m.Groups["t"].Value });
+            else if ((m = MenuLine.Match(l)).Success)
+            {
+                var sub = new MenuSubmenu { Title = m.Groups["t"].Value, ShiftOnly = m.Groups["shift"].Success, Icon = m.Groups["icon"].Value.ToUpperInvariant() };
+                SetPlace(m, (p, a) => { sub.Place = p; sub.Anchor = a; });
+                s.Submenus.Add(sub);
+                menus[sub.Title] = sub;
+            }
+            else if ((m = MenuItemLine.Match(l)).Success && menus.TryGetValue(m.Groups["m"].Value, out var into))
+            {
+                string parent = m.Groups["in"].Value;
+                into.Items.Add(parent.Length > 0 ? $"{parent} > {m.Groups["f"].Value}" : m.Groups["f"].Value);
+                if (parent.Length > 0) parents.Add(parent);
+            }
+            else if ((m = RemoveParentLine.Match(l)).Success && parents.Contains(m.Groups["p"].Value))
+            { /* written again from the submenu's items */ }
+            else if ((m = MoveLine.Match(l)).Success)
+            {
+                string find = m.Groups["f"].Value;
+                if (m.Groups["id"].Success)
+                {
+                    // where=this.id(id.copy_as_path) → the item's English title from the catalogue
+                    var item = Catalog.SelectMany(g => g.Items).FirstOrDefault(c => c.Id == m.Groups["id"].Value);
+                    if (item is null) continue;
+                    find = item.Label;
+                }
+                var mv = new MenuMove
+                {
+                    Find = find,
+                    Target = m.Groups["type"].Value switch { "file" => MenuTarget.Files, "dir" => MenuTarget.Folders, "drive" => MenuTarget.Drives, "back" => MenuTarget.Background, _ => MenuTarget.All },
+                };
+                SetPlace(m, (p, a) => { mv.Place = p; mv.Anchor = a; });
+                s.Moves.Add(mv);
+            }
+            else continue;
+            taken[i] = true;
+        }
+        if (!taken.Any(t => t)) return true;
+
+        // Comment lines right above taken lines go with them (unless they also describe a kept line).
+        for (int i = 0; i < lines.Count; i++)
+        {
+            if (!taken[i]) continue;
+            for (int j = i - 1; j >= 0 && lines[j].TrimStart().StartsWith("//"); j--) taken[j] = true;
+        }
+        var kept = new List<string>();
+        for (int i = 0; i < lines.Count; i++)
+        {
+            if (taken[i]) continue;
+            if (lines[i].Trim().Length == 0 && kept.Count > 0 && kept[^1].Trim().Length == 0) continue;   // no double blank lines
+            kept.Add(lines[i]);
+        }
+        File.Copy(ConfigPath, ConfigPath + ".before-rules-import", overwrite: true);
+        File.WriteAllText(ConfigPath, string.Join(nl, kept), new UTF8Encoding(false));
+        App.Log($"nilesoft: took {s.Renames.Count} renames, {s.Moves.Count} moves and {s.Submenus.Count} submenus out of shell.nss into settings");
+        return true;
+    }
+
+    private static void SetPlace(Match m, Action<MenuPlace, string> set)
+    {
+        if (m.Groups["edge"].Success) set(m.Groups["edge"].Value == "top" ? MenuPlace.Top : MenuPlace.Bottom, "");
+        else set(m.Groups["off"].Value == "1" ? MenuPlace.After : MenuPlace.Before, m.Groups["anchor"].Value);
     }
 
     private static void WriteMenu(ContextMenuSettings s)
