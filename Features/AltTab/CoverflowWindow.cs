@@ -90,6 +90,9 @@ internal sealed class CoverflowWindow : Window, ISwitcherView
     public CoverflowWindow()
     {
         Title = "aestoys coverflow";
+        // Icons are drawn smaller than their 256 px source: smooth downscaling (WPF's default is bilinear).
+        RenderOptions.SetBitmapScalingMode(_titleIcon, BitmapScalingMode.HighQuality);
+        RenderOptions.SetBitmapScalingMode(_overlayIcon, BitmapScalingMode.HighQuality);
         WindowStyle = WindowStyle.None;
         // Not a layered window (AllowsTransparency): a full-monitor layered window is copied back
         // from the GPU on every frame, which is what made the animation stutter on big screens.
@@ -416,8 +419,12 @@ internal sealed class CoverflowWindow : Window, ISwitcherView
         if (_selected < 0 || _selected >= _nodes.Count) { _title.Text = "No windows on this monitor"; _titleIcon.Source = null; _overlayIcon.Source = null; return; }
         var item = _nodes[_selected].Item;
         _title.Text = item.Title;
-        _titleIcon.Source = item.Icon;
-        _overlayIcon.Source = item.Icon;
+        // The window's own icon is 32-48 px; at 40-200+ px it looked blurry. The app's 256 px icon
+        // (WindowEnumerator.LargeIcon) is used when the window's is smaller than drawn.
+        int want = (int)Math.Round((S.IconStyle == IconStyle.Overlay ? S.OverlayIconSize : 40) * _scale);
+        ImageSource? icon = S.IconStyle == IconStyle.None ? item.Icon : WindowEnumerator.LargeIcon(item.Hwnd, item.Icon, want) ?? item.Icon;
+        _titleIcon.Source = icon;
+        _overlayIcon.Source = icon;
     }
 
     // ---------------------------------------------------------------- scene
