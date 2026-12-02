@@ -606,13 +606,6 @@ BOOL WINAPI NtUserTrackPopupMenu(HMENU hMenu, uint32_t uFlags, int x, int y, HWN
 
 						log_menu_request(uFlags, x, y, ctx->_anchor_top, ctx->_anchor_bottom, hWnd);
 
-						// Menus asked to open upwards (File Explorer's See more button) open downwards from
-						// their button instead; Windows still flips them up when there is no room below.
-						if(flag.has(TPM_BOTTOMALIGN))
-						{
-							flag.remove(TPM_BOTTOMALIGN);
-							y = ctx->_anchor_bottom;
-						}
 					}
 
 					auto z = ctx->_theme.border.size + ctx->_theme.border.size;
