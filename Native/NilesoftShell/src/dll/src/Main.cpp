@@ -587,6 +587,17 @@ BOOL WINAPI NtUserTrackPopupMenu(HMENU hMenu, uint32_t uFlags, int x, int y, HWN
 					else if(ctx->is_layoutRTL == 0)
 						flag.remove(TPM_LAYOUTRTL);
 
+					if(ctx->Selected.Window.parent != WINDOW_TASKBAR)
+					{
+						ctx->_anchor_top = ctx->_anchor_bottom = y;
+						if(lptpm && lptpm->cbSize >= sizeof(TPMPARAMS) && lptpm->rcExclude.bottom > lptpm->rcExclude.top)
+						{
+							ctx->_anchor_top = lptpm->rcExclude.top;
+							ctx->_anchor_bottom = lptpm->rcExclude.bottom;
+						}
+						ctx->_fit_vertical = true;
+					}
+
 					auto z = ctx->_theme.border.size + ctx->_theme.border.size;
 
 					if(ctx->Selected.Window.parent == WINDOW_TASKBAR)

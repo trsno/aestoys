@@ -681,6 +681,10 @@ plutovg_move_to(pluto, start.x, start.y);
 			HCURSOR hCursor{};
 			uint32_t _showdelay[2]{ UINT32_MAX, UINT32_MAX };
 			Rect _rcMonitor{};
+			// Where the menu was asked to open: the point, or the button it belongs to (TPMPARAMS
+			// rcExclude). Used to flip the main menu up or down when it would leave the monitor.
+			int _anchor_top{}, _anchor_bottom{};
+			bool _fit_vertical{};
 			LANGID languageId = 0;
 			int is_layoutRTL = 0;
 			Tip _tip;
