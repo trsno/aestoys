@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -26,7 +26,15 @@ internal static class NilesoftShell
     /// <summary>A menu item aestoys can show, move behind Shift or hide. <see cref="Id"/> is Shell's
     /// language-independent id (id.copy_as_path); otherwise <see cref="Find"/> matches the title
     /// (a plain word matches anywhere in the title, '"Open"' only the exact title).</summary>
-    public sealed record Item(string Key, string Label, string? Id = null, string? Find = null);
+    public sealed record Item(string Key, string Label, string? Id = null, string? Find = null, MenuVisibility Default = MenuVisibility.Show);
+
+    /// <summary>The item's setting; items not set yet use their <see cref="Item.Default"/>.</summary>
+    public static MenuVisibility Visibility(ContextMenuSettings s, Item i) => s.Items.TryGetValue(i.Key, out var v) ? v : i.Default;
+
+    public static void SetVisibility(ContextMenuSettings s, Item i, MenuVisibility v)
+    {
+        if (v == i.Default) s.Items.Remove(i.Key); else s.Items[i.Key] = v;
+    }
 
     public static readonly (string Group, Item[] Items)[] Catalog =
     {
@@ -85,6 +93,7 @@ internal static class NilesoftShell
         }),
         ("Other apps (every item with the name in its title)", new Item[]
         {
+            new("clipchamp", "Edit with Clipchamp", Find: "Edit with Clipchamp", Default: MenuVisibility.Hidden),
             new("defender", "Scan with Microsoft Defender", Find: "Scan with Microsoft Defender"),
             new("malwarebytes", "Malwarebytes", Find: "Malwarebytes"),
             new("7zip", "7-Zip", Find: "7-Zip"),
@@ -202,7 +211,7 @@ internal static class NilesoftShell
         var all = Catalog.SelectMany(g => g.Items).ToList();
         foreach (var (mode, rule) in new[] { (MenuVisibility.ShiftOnly, "modify"), (MenuVisibility.Hidden, "remove") })
         {
-            var items = all.Where(i => s.Items.GetValueOrDefault(i.Key) == mode).ToList();
+            var items = all.Where(i => Visibility(s, i) == mode).ToList();
             string shift = mode == MenuVisibility.ShiftOnly ? "!key.shift() and " : "";
             string tail = mode == MenuVisibility.ShiftOnly ? " vis=vis.remove" : "";
             string label = mode == MenuVisibility.ShiftOnly ? "Only when Shift is held while right-clicking" : "Never shown";

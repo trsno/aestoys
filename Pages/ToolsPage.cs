@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Windows;
@@ -213,8 +213,8 @@ public sealed class ToolsPage : Page
                     foreach (var i in items)
                     {
                         var item = i;
-                        body.Children.Add(Choice(item.Label, modes, () => (int)T.ContextMenu.Items.GetValueOrDefault(item.Key),
-                            v => { if (v == 0) T.ContextMenu.Items.Remove(item.Key); else T.ContextMenu.Items[item.Key] = (MenuVisibility)v; }));
+                        body.Children.Add(Choice(item.Label, modes, () => (int)Features.Tools.NilesoftShell.Visibility(T.ContextMenu, item),
+                            v => Features.Tools.NilesoftShell.SetVisibility(T.ContextMenu, item, (MenuVisibility)v)));
                     }
                 }
                 body.Children.Add(Switch("Hide greyed-out items", () => T.ContextMenu.HideDisabledItems, v => T.ContextMenu.HideDisabledItems = v));
