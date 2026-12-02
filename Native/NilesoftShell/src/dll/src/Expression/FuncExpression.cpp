@@ -735,21 +735,21 @@ namespace Nilesoft
 						case IDENT_LEN:
 						case IDENT_LENGTH:
 						{
-							_result = 0;
+							// is_empty is 1 unless the clipboard holds non-empty text (#515).
+							_result = Id[1] == IDENT_IS_EMPTY ? 1 : 0;
 							if(Text::Clipboard::IsFormatAvailable(CF_UNICODETEXT))
 							{
 								if(::OpenClipboard(nullptr))
 								{
 									if(auto hglb = ::GetClipboardData(CF_UNICODETEXT); hglb)
 									{
-										if(Id[1] == IDENT_IS_EMPTY)
+										if(auto lptstr = (const wchar_t *)::GlobalLock(hglb); lptstr)
 										{
-											_result = !hglb;
-										}
-										else if(auto lptstr = (const wchar_t *)::GlobalLock(hglb); lptstr)
-										{
-											_result = string::Length(lptstr);
-											//ReplaceSelection(hwndSelected, pbox, lptstr);
+											auto len = string::Length(lptstr);
+											if(Id[1] == IDENT_IS_EMPTY)
+												_result = len == 0;
+											else
+												_result = len;
 											::GlobalUnlock(hglb);
 										}
 									}
@@ -4340,8 +4340,28 @@ namespace Nilesoft
 					_result = Path::GetKnownFolder(FOLDERID_ProgramFilesX86).trim_end(trim).move();
 					break;
 				case IDENT_TEMP:
-					_result = Path::TempDirectory().trim_end(trim).move();
+				{
+					// The machine TEMP, not the user's (that is user.temp) (upstream #508).
+					constexpr auto sub_key = LR"(SYSTEM\CurrentControlSet\Control\Session Manager\Environment)";
+					constexpr DWORD flags = RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ | RRF_NOEXPAND;
+					string temp;
+					DWORD cb = 0;
+					if(ERROR_SUCCESS == ::RegGetValueW(HKEY_LOCAL_MACHINE, sub_key, L"TEMP", flags, nullptr, nullptr, &cb) && cb > sizeof(wchar_t))
+					{
+						string value;
+						auto buf = value.buffer(cb / sizeof(wchar_t) + 1);
+						if(ERROR_SUCCESS == ::RegGetValueW(HKEY_LOCAL_MACHINE, sub_key, L"TEMP", flags, nullptr, buf, &cb))
+						{
+							value.release(string::Length(buf));
+							if(!value.empty())
+								temp = Environment::Expand(value).move();
+						}
+					}
+					if(temp.empty() || temp.contains(L'%'))
+						temp = Environment::Expand(LR"(%SystemRoot%\Temp)").move();
+					_result = temp.trim_end(trim).move();
 					break;
+				}
 				case IDENT_EXTENDED:
 					_result = (::GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0;
 					break;
@@ -4873,8 +4893,26 @@ namespace Nilesoft
 				}
 				case IDENT_SPLIT:
 				{
+					// Each item is trimmed; empty items (as in 'a,,b') are skipped.
+					// string::split treats a doubled delimiter as an escaped one, so
+					// 'a,,b' used to come back as the single item 'a,b'.
 					std::vector<string> list;
-					str.split(list, eval_arg(1).to_string()[0]);
+					string delim = eval_arg(1).to_string().move();
+					string value;
+					auto push = [&]()
+					{
+						if(!value.trim().empty())
+							list.emplace_back(value.move());
+						value = nullptr;
+					};
+					for(size_t i = 0; i < str.length(); i++)
+					{
+						if(!delim.empty() && str[i] == delim[0])
+							push();
+						else
+							value += str[i];
+					}
+					push();
 					if(!list.empty())
 						_result.from(list);
 					break;
@@ -5611,8 +5649,9 @@ namespace Nilesoft
 					uint8_t r = eval_arg(0);
 					uint8_t g = eval_arg(1);
 					uint8_t b = eval_arg(2);
-					uint8_t a = argc == 4 ? 0xff : eval_arg(3).to_number<uint8_t>();
-					color = Color(r, g, b, a).to_ARGB();
+					uint8_t a = argc >= 4 ? eval_arg(3).to_number<uint8_t>() : 0xff;
+					// Same byte order as color.rgba (0xAABBGGRR).
+					color = Color(r, g, b, a).to_ABGR();
 				}
 				return color.inner(PrimitiveType::Color).move();
 			}

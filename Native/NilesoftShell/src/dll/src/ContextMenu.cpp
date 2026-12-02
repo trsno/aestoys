@@ -269,6 +269,10 @@ namespace Nilesoft
 			if(list.empty())
 				return false;
 
+			// this.count is the number of system items at this level, as for system items, not the
+			// number the configuration adds: the stock taskbar.nss shows its taskbar menu only
+			// where this.count == 0 (Windows 11's taskbar supplies no items of its own).
+			_context.menu_count = (menu && menu->std_items) ? static_cast<uint32_t>(menu->std_items->size()) : 0;
 			int _this_index = 0;
 			
 			for(auto item : list)
@@ -1019,6 +1023,7 @@ namespace Nilesoft
 				return false;
 
 			//int _index = 0;
+			_context.menu_count = (uint32_t)menu->std_items->size();
 			for(auto item : *menu->std_items)
 			{
 				_context._this = nullptr;
@@ -4097,6 +4102,8 @@ namespace Nilesoft
 						}
 
 						_context._this = &_this;
+						// reset per item: a nested call for a submenu overwrites it
+						_context.menu_count = static_cast<uint32_t>(items->size());
 
 						//if(!Selected.verify_types(si->fso))
 						//	continue;
@@ -4298,9 +4305,11 @@ namespace Nilesoft
 
 							if(_settings.modify_items.remove.duplicate)
 							{
-								uint32_t indexof = 0;
-								for(auto im : menu->items)
+								// indexof has to advance with the scan; it used to be incremented
+								// after the loop, so a replacement overwrote items[0] instead of the match.
+								for(size_t indexof = 0; indexof < menu->items.size(); indexof++)
 								{
+									auto im = menu->items[indexof];
 									if(im->hash == item->hash)
 									{
 										if(im->type == item->type)
@@ -4318,7 +4327,6 @@ namespace Nilesoft
 										}
 									}
 								}
-								indexof++;
 							}
 							
 							if(found_duplicate == 1)

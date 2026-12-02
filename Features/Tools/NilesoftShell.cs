@@ -97,6 +97,16 @@ internal static class NilesoftShell
     };
 
     private const string Clsid = "{BAE3934B-8A6A-4BFB-81BD-3FC599A1BAF1}";
+    // Folder extensions role: Explorer loads every Drive\shellex\FolderExtensions DLL while it starts,
+    // so Shell's taskbar hook is in before the first right-click (the installer got this from its
+    // machine-wide icon overlay).
+    private const string FolderExtClsid = "{BAE3934B-8A6A-4BFB-81BD-3FC599A1BAF3}";
+    private const string FolderExtKey = @"Software\Classes\Drive\shellex\FolderExtensions\" + FolderExtClsid;
+    // Windows 11's new right-click menu. Since the November 2026 update (26H2) it has a second class,
+    // and while either is active Explorer never shows the classic menu Shell hooks. An empty
+    // InprocServer32 per user turns each off. Only the ones aestoys created are removed again.
+    private static readonly string[] NewMenuClsids = { "{86ca1aa0-34aa-4e8b-a509-50c905bae2a2}", "{51668040-5e31-4023-bbe3-149163bd80f1}" };
+    private const string CreatedNewMenuKeysValue = "aestoysClassicMenuKeys";
     private const string HandlerName = " @nilesoft.shell";   // Shell's own name for its handler key
     private static readonly string[] HandlerTypes = { "*", "Directory", "Drive", "Folder", @"Directory\Background", "DesktopBackground", "LibraryFolder", @"LibraryFolder\Background" };
     private const string ShellKey = @"Software\Nilesoft\Shell";
@@ -259,8 +269,29 @@ internal static class NilesoftShell
             using var k = Registry.CurrentUser.CreateSubKey($@"Software\Classes\{t}\shellex\ContextMenuHandlers\{HandlerName}");
             if (!string.Equals(k.GetValue("") as string, Clsid, StringComparison.OrdinalIgnoreCase)) { k.SetValue("", Clsid); changed = true; }
         }
+        using (var c = Registry.CurrentUser.CreateSubKey($@"Software\Classes\CLSID\{FolderExtClsid}"))
+        {
+            c.SetValue("", "Nilesoft.Shell");
+            using var inproc = c.CreateSubKey("InprocServer32");
+            if (!string.Equals(inproc.GetValue("") as string, dll, StringComparison.OrdinalIgnoreCase)) changed = true;
+            inproc.SetValue("", dll);
+            inproc.SetValue("ThreadingModel", "Apartment");
+        }
+        using (var k = Registry.CurrentUser.CreateSubKey(FolderExtKey))
+            k.SetValue("DriveMask", 0xff, RegistryValueKind.DWord);
         using (var k = Registry.CurrentUser.CreateSubKey(ShellKey))
+        {
             if (!string.Equals(k.GetValue("config") as string, ConfigPath, StringComparison.OrdinalIgnoreCase)) { k.SetValue("config", ConfigPath); changed = true; }
+            var created = ((k.GetValue(CreatedNewMenuKeysValue) as string) ?? "").Split(';', StringSplitOptions.RemoveEmptyEntries).ToList();
+            foreach (var id in NewMenuClsids)
+            {
+                string path = $@"Software\Classes\CLSID\{id}\InprocServer32";
+                using (var existing = Registry.CurrentUser.OpenSubKey(path)) if (existing is not null) continue;
+                using (var n = Registry.CurrentUser.CreateSubKey(path)) n.SetValue("", "");
+                created.Add(id); changed = true;
+            }
+            if (created.Count > 0) k.SetValue(CreatedNewMenuKeysValue, string.Join(";", created.Distinct()));
+        }
         if (changed)
         {
             SHChangeNotify(0x08000000 /* SHCNE_ASSOCCHANGED */, 0, IntPtr.Zero, IntPtr.Zero);
@@ -275,7 +306,17 @@ internal static class NilesoftShell
         foreach (var t in HandlerTypes)
             try { Registry.CurrentUser.DeleteSubKeyTree($@"Software\Classes\{t}\shellex\ContextMenuHandlers\{HandlerName}", false); } catch { }
         try { Registry.CurrentUser.DeleteSubKeyTree($@"Software\Classes\CLSID\{Clsid}", false); } catch { }
-        try { using var k = Registry.CurrentUser.OpenSubKey(ShellKey, true); k?.DeleteValue("config", false); } catch { }
+        try { Registry.CurrentUser.DeleteSubKeyTree(FolderExtKey, false); } catch { }
+        try { Registry.CurrentUser.DeleteSubKeyTree($@"Software\Classes\CLSID\{FolderExtClsid}", false); } catch { }
+        try
+        {
+            using var k = Registry.CurrentUser.OpenSubKey(ShellKey, true);
+            k?.DeleteValue("config", false);
+            foreach (var id in ((k?.GetValue(CreatedNewMenuKeysValue) as string) ?? "").Split(';', StringSplitOptions.RemoveEmptyEntries))
+                try { Registry.CurrentUser.DeleteSubKeyTree($@"Software\Classes\CLSID\{id}", false); } catch { }
+            k?.DeleteValue(CreatedNewMenuKeysValue, false);
+        }
+        catch { }
         SHChangeNotify(0x08000000, 0, IntPtr.Zero, IntPtr.Zero);
         App.Log("nilesoft: unregistered");
     }

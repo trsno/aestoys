@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Diagnostics;
 using System.Linq;
 using System.Reflection;
@@ -41,7 +41,7 @@ internal static class AboutSection
         new("Windhawk: Windows 11 File Explorer Styler", "https://windhawk.net", "", null,
             "Compact File Explorer changes Explorer's header from a worker thread the way this mod does, and sizes it against the same base height."),
         new("Nilesoft Shell", "https://github.com/moudey/Shell", "Moudey (Nilesoft) and contributors", "MIT",
-            "The right-click menu (Utilities > Context menu) is Nilesoft Shell, built from source with fixes by MissinLinkk05551 (menus on monitors at negative coordinates, PR #834), loliri (no separator at the top of a menu, #836) and Jay Bee (config changes apply without restarting Explorer, #842)."),
+            "The right-click menu (Utilities > Context menu) is Nilesoft Shell, built from source with fixes by MissinLinkk05551 (menus on monitors at negative coordinates, PR #834), loliri (no separator at the top of a menu, #836) and Jay Bee (config changes apply without restarting Explorer, #842), plus stability and expression fixes from Abdullah Masood's Nilesoft Shell Pro fork (some originally by TCNOco)."),
     };
 
     private static readonly Credit[] Code =
