@@ -721,6 +721,17 @@ unsafe fn update_region(scaffold: HWND) {
     // The window's size is part of the region: remember it with the holes.
     let mut size = RECT::default();
     let _ = GetWindowRect(scaffold, &mut size);
+    // The tall caption buttons (caption.rs) are a window of their own under this one: without a
+    // hole here this window takes their clicks and hover and answers "drag".
+    if ACTIVE.load(Ordering::Acquire) {
+        if let Ok(captions) = FindWindowExW(GetAncestor(scaffold, GA_ROOT), HWND::default(), w!("ReunionWindowingCaptionControls"), PCWSTR::null()) {
+            let mut c = RECT::default();
+            if IsWindowVisible(captions).as_bool() && GetWindowRect(captions, &mut c).is_ok() && c.right > c.left {
+                holes.push(RECT { left: c.left - size.left, top: c.top - size.top, right: c.right - size.left, bottom: c.bottom - size.top });
+                holes.sort_by_key(|r| (r.left, r.top, r.right, r.bottom));
+            }
+        }
+    }
     if !holes.is_empty() {
         holes.push(RECT { left: -1, top: -1, right: size.right - size.left, bottom: size.bottom - size.top });
     }
