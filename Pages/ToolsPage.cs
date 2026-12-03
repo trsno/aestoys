@@ -228,6 +228,12 @@ public sealed class ToolsPage : Page
                 }));
                 body.Children.Add(Note("Changes apply on the next right-click. Hold Ctrl while right-clicking to reload by hand. Classic \"Show more options\" entries and the ones above are all in one menu. Elevated (administrator) apps' file dialogs keep Windows' own menu, since the menu is registered for your account only."));
             });
+        Tool(SymbolRegular.ArrowSync24, "File Converter", "Right-click files > File Converter: convert audio, video, images and documents with your presets (Adrien Allard's File Converter, bundled)",
+            () => T.FileConverter.Enabled, v => T.FileConverter.Enabled = v, body =>
+            {
+                body.Children.Add(Action("Presets, output formats and folders", "Open File Converter settings", Features.Tools.FileConverterTool.OpenSettings));
+                body.Children.Add(Note("Presets and settings are kept in %LOCALAPPDATA%\\FileConverter, also while this is off. The menu is registered for your account only, so it needs no administrator rights."));
+            });
         Tool(SymbolRegular.Eye24, "Eye rest reminders", $"Every {T.EyeRest.IntervalMinutes} minutes, a reminder to look away from the screen for 20 seconds (also in the tray menu)",
             () => T.EyeRest.Enabled, v => T.EyeRest.Enabled = v, body =>
             {

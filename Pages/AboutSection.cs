@@ -47,6 +47,7 @@ internal static class AboutSection
     private static readonly Credit[] Code =
     {
         new("Nilesoft Shell", "https://github.com/moudey/Shell", "Nilesoft", "MIT", "Shipped in nilesoft\\. It contains Microsoft Research Detours and plutosvg."),
+        new("File Converter", "https://github.com/Tichau/FileConverter", "Adrien Allard and contributors", "GPL-3.0", "Shipped as its own program in fileconverter\\ (Utilities > File Converter): a .NET 10 port with upstream pull requests and fixes (github.com/trsno/FileConverter, source in Native\\FileConverter). It brings FFmpeg (GPL), Ghostscript (AGPL), ImageMagick through Magick.NET (Apache-2.0), SharpShell (MIT), NetOffice (MIT) and CommunityToolkit.Mvvm (MIT)."),
         new("VirtualDesktopAccessor", "https://github.com/Ciantic/VirtualDesktopAccessor", "Jari Pennanen (Ciantic)", "MIT", "Jumping to a desktop, moving and pinning windows. Built from current source with a small patch (ThirdParty\\VirtualDesktopAccessor)."),
         new("WPF-UI", "https://github.com/lepoco/wpfui", "lepo.co and contributors", "MIT", "The Fluent look of the settings and every window."),
         new("Markdig", "https://github.com/xoofx/markdig", "Alexandre Mutel", "BSD-2-Clause", "Markdown preview in File Explorer."),

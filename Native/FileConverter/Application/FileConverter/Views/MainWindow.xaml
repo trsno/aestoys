@@ -1,0 +1,115 @@
+﻿<ui:FluentWindow
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:d="http://schemas.microsoft.com/expression/blend/2008" xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+        xmlns:local="clr-namespace:FileConverter"
+        xmlns:valueConverters="clr-namespace:FileConverter.ValueConverters"
+        xmlns:project="clr-namespace:FileConverter.Properties"
+        xmlns:controls="clr-namespace:FileConverter.Controls"
+        xmlns:behaviors="http://schemas.microsoft.com/xaml/behaviors"
+        xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
+        mc:Ignorable="d" x:Class="FileConverter.Views.MainWindow"
+        Width="440" MinWidth="0" MinHeight="0" SizeToContent="Height" ResizeMode="CanMinimize" WindowStartupLocation="Manual" ShowInTaskbar="True" Icon="/FileConverter;component/Resources/ApplicationIcon.ico"
+        ExtendsContentIntoTitleBar="True" WindowBackdropType="Mica" WindowCornerPreference="Round"
+        DataContext="{Binding Main, Source={StaticResource Locator}}">
+    <behaviors:Interaction.Triggers>
+        <behaviors:EventTrigger EventName="Closing">
+            <behaviors:InvokeCommandAction Command="{Binding CloseCommand}" PassEventArgsToCommand="True" />
+        </behaviors:EventTrigger>
+    </behaviors:Interaction.Triggers>
+    <Window.Resources>
+        <valueConverters:ConversionJobsToProgressState x:Key="ConversionJobsToProgressState" />
+        <valueConverters:ConversionJobsToProgressValue x:Key="ConversionJobsToProgressValue" />
+    </Window.Resources>
+    <Window.Title>
+        <Binding Converter="{StaticResource ApplicationVersionToApplicationName}" Mode="OneWay" Path="(local:Application.ApplicationVersion)"/>
+    </Window.Title>
+    <Window.TaskbarItemInfo>
+        <TaskbarItemInfo
+            ProgressState="{Binding ConversionJobs, Converter={StaticResource ConversionJobsToProgressState}}"
+            ProgressValue="{Binding ConversionJobs, Converter={StaticResource ConversionJobsToProgressValue}}" />
+    </Window.TaskbarItemInfo>
+
+    <Grid x:Name="RootGrid">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <ui:TitleBar Grid.Row="0" ShowMaximize="False" CanMaximize="False" Height="34"
+                     Title="{Binding Title, RelativeSource={RelativeSource AncestorType=Window}}">
+            <ui:TitleBar.Icon>
+                <ui:ImageIcon Source="pack://application:,,,/FileConverter;component/Resources/ApplicationIcon.ico" />
+            </ui:TitleBar.Icon>
+        </ui:TitleBar>
+
+        <!-- Header: title + auto-exit countdown, tool buttons -->
+        <Grid Grid.Row="1" Margin="16,0,8,8">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+            </Grid.RowDefinitions>
+            <StackPanel VerticalAlignment="Center">
+                <TextBlock Text="{x:Static project:Resources.ConversionQueueTitle}" FontSize="16" FontWeight="SemiBold"
+                           Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
+                <TextBlock Text="{Binding Subtitle}" Margin="0,1,0,0">
+                    <TextBlock.Style>
+                        <Style TargetType="TextBlock" BasedOn="{StaticResource Caption}">
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding Subtitle}" Value="">
+                                    <Setter Property="Visibility" Value="Collapsed" />
+                                </DataTrigger>
+                                <DataTrigger Binding="{Binding Subtitle}" Value="{x:Null}">
+                                    <Setter Property="Visibility" Value="Collapsed" />
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </TextBlock.Style>
+                </TextBlock>
+            </StackPanel>
+            <!-- Overall progress: only when the list is longer than the window (cards scrolled out of view). -->
+            <ProgressBar x:Name="OverallProgress" Grid.Row="1" Grid.ColumnSpan="2" Margin="0,8,8,0" Visibility="Collapsed"
+                         Style="{StaticResource ThinProgressBar}" Value="{Binding OverallProgress, Mode=OneWay}"
+                         AutomationProperties.Name="Overall progress" />
+            <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                <Button Style="{StaticResource IconToolButton}" Padding="7" Command="{Binding ShowDiagnosticsCommand}"
+                           ToolTip="{x:Static project:Resources.DiagnosticsButtonTooltip}" AutomationProperties.Name="{x:Static project:Resources.DiagnosticsButtonTooltip}">
+                    <ui:SymbolIcon Symbol="DocumentText24" FontSize="16" />
+                </Button>
+                <Button Style="{StaticResource IconToolButton}" Padding="7" Margin="2,0,0,0" Command="{Binding ShowSettingsCommand}"
+                           ToolTip="{x:Static project:Resources.SettingsButtonTooltip}" AutomationProperties.Name="{x:Static project:Resources.SettingsButtonTooltip}">
+                    <ui:SymbolIcon Symbol="Settings24" FontSize="16" />
+                </Button>
+            </StackPanel>
+        </Grid>
+
+        <!-- Virtualized: only the visible cards exist, so a 500-file conversion opens as fast as a 5-file one. -->
+        <ItemsControl x:Name="JobList" Grid.Row="2" ItemsSource="{Binding ConversionJobs}"
+                      VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling"
+                      VirtualizingPanel.ScrollUnit="Pixel" ScrollViewer.CanContentScroll="True">
+            <ItemsControl.Template>
+                <ControlTemplate TargetType="ItemsControl">
+                    <ScrollViewer x:Name="JobScroller" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
+                                  CanContentScroll="True" Focusable="False" Padding="12,0,12,12">
+                        <ItemsPresenter />
+                    </ScrollViewer>
+                </ControlTemplate>
+            </ItemsControl.Template>
+            <ItemsControl.ItemsPanel>
+                <ItemsPanelTemplate>
+                    <VirtualizingStackPanel />
+                </ItemsPanelTemplate>
+            </ItemsControl.ItemsPanel>
+            <ItemsControl.ItemTemplate>
+                <DataTemplate>
+                    <controls:ConversionJobControl Margin="0,0,0,4" />
+                </DataTemplate>
+            </ItemsControl.ItemTemplate>
+        </ItemsControl>
+    </Grid>
+</ui:FluentWindow>

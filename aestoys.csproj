@@ -45,7 +45,8 @@
     <!-- Native code (Rust, C++) has its own builds; Nilesoft Shell's tree also holds a small C# tool. -->
     <Compile Remove="Native\**" />
     <None Remove="ShellExt\**" />
-    <Page Remove="ShellExt\**" />
+    <Page Remove="ShellExt\**;Native\**" />
+    <EmbeddedResource Remove="Native\**" />
   </ItemGroup>
   <!-- File Explorer add-ons: built separately and published to shellext\<build time>\ so a new build
        never has to overwrite DLLs that Windows' preview/thumbnail hosts still have loaded. -->
@@ -70,6 +71,25 @@
       <NilesoftFiles Include="Native\NilesoftShell\dist\**\*" />
     </ItemGroup>
     <Copy SourceFiles="@(NilesoftFiles)" DestinationFiles="@(NilesoftFiles->'$(PublishDir)nilesoft\$(NilesoftHash.Substring(0,12))\%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" />
+  </Target>
+  <!-- File Converter (GPL-3, its own exe): Native\FileConverter, published to fileconverter\. Exec rather
+       than the MSBuild task so aestoys' PublishDir/PublishSingleFile don't leak into it. Its net48 Explorer
+       extension goes to fileconverter\ext\<DLL hash>\, since Explorer keeps the DLL it loaded open. -->
+  <Target Name="PublishFileConverter" AfterTargets="Publish">
+    <PropertyGroup>
+      <FcDir>$(MSBuildProjectDirectory)\Native\FileConverter\Application</FcDir>
+      <FcOut>$([System.IO.Path]::GetFullPath('$(PublishDir)fileconverter'))</FcOut>
+    </PropertyGroup>
+    <Exec Command="dotnet publish &quot;$(FcDir)\FileConverter\FileConverter.csproj&quot; -c Release -o &quot;$(FcOut)&quot; -nologo -v:q" />
+    <Exec Command="dotnet build &quot;$(FcDir)\FileConverterExtension\FileConverterExtension.csproj&quot; -c Release -nologo -v:q" />
+    <GetFileHash Files="$(FcDir)\FileConverterExtension\bin\Release\net48\FileConverterExtension.dll" Algorithm="SHA256">
+      <Output TaskParameter="Hash" PropertyName="FcExtHash" />
+    </GetFileHash>
+    <ItemGroup>
+      <FcExtFiles Include="$(FcDir)\FileConverterExtension\bin\Release\net48\FileConverterExtension.dll;$(FcDir)\FileConverterExtension\bin\Release\net48\SharpShell.dll" />
+    </ItemGroup>
+    <Copy SourceFiles="@(FcExtFiles)" DestinationFolder="$(FcOut)\ext\$(FcExtHash.Substring(0,12))" SkipUnchangedFiles="true" />
+    <Copy SourceFiles="Native\FileConverter\LICENSE.md;Native\FileConverter\README.md;Native\FileConverter\CHANGELOG.md" DestinationFolder="$(FcOut)" SkipUnchangedFiles="true" />
   </Target>
 </Project>
 

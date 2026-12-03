@@ -198,6 +198,14 @@ public sealed class EyeRestSettings
     public bool EyeRestImported { get; set; }
 }
 
+/// <summary>File Converter (Features.Tools.FileConverterTool): right-click > Convert, bundled in fileconverter\.</summary>
+public sealed class FileConverterSettings
+{
+    public bool Enabled { get; set; } = false;
+    /// <summary>Set once a File Converter installed on its own was looked for (it switches this on).</summary>
+    public bool InstallChecked { get; set; } = false;
+}
+
 public sealed class ExplorerAddonsSettings
 {
     public bool Enabled { get; set; } = false;
@@ -243,6 +251,7 @@ public sealed class ToolsSettings
     public ExplorerAddonsSettings ExplorerAddons { get; set; } = new();
     public CompactExplorerSettings CompactExplorer { get; set; } = new();
     public ContextMenuSettings ContextMenu { get; set; } = new();
+    public FileConverterSettings FileConverter { get; set; } = new();
 }
 
 /// <summary>File Explorer's right-click menu through Nilesoft Shell (Features.Tools.NilesoftShell).

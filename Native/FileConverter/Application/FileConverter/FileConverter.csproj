@@ -1,0 +1,62 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <PublishReadyToRun>true</PublishReadyToRun>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <SelfContained>false</SelfContained>
+    <DebugType Condition="'$(Configuration)' == 'Release'">none</DebugType>
+    <!-- Legacy .NET Framework middleware (Ripper, yeti.mmedia, Markdown.Xaml, NetOffice) loads through the compatibility shim. -->
+    <NoWarn>$(NoWarn);NU1701;CA1416;SYSLIB0014;WPF0001;WFO0003</NoWarn>
+    <OutputType>WinExe</OutputType>
+    <UseWPF>true</UseWPF>
+    <UseWindowsForms>true</UseWindowsForms>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <PlatformTarget>x64</PlatformTarget>
+    <RootNamespace>FileConverter</RootNamespace>
+    <AssemblyName>FileConverter</AssemblyName>
+    <ApplicationIcon>Resources\ApplicationIcon.ico</ApplicationIcon>
+    <GenerateAssemblyInfo>false</GenerateAssemblyInfo>
+    <LangVersion>latest</LangVersion>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="Markdown.Xaml" HintPath="..\..\Middleware\Markdown.Xaml.dll" />
+    <Reference Include="Ripper" HintPath="..\..\Middleware\Ripper.dll" />
+    <Reference Include="yeti.mmedia" HintPath="..\..\Middleware\yeti.mmedia.dll" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="CommunityToolkit.Mvvm" Version="8.4.0" />
+    <PackageReference Include="Magick.NET-Q16-AnyCPU" Version="15.1.1" />
+    <PackageReference Include="Microsoft.Extensions.DependencyInjection" Version="10.0.3" />
+    <PackageReference Include="Microsoft.Xaml.Behaviors.Wpf" Version="1.1.135" />
+    <PackageReference Include="NetOffice.Excel" Version="1.7.4.11" />
+    <PackageReference Include="NetOffice.PowerPoint" Version="1.7.4.11" />
+    <PackageReference Include="NetOffice.Word" Version="1.7.4.11" />
+    <PackageReference Include="WpfAnimatedGif" Version="2.0.2" />
+    <PackageReference Include="WPF-UI" Version="4.3.0" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- The shell extension stays a .NET Framework 4.8 SharpShell COM server (it is loaded inside Explorer);
+         the app only shares its path helpers as source. publish.ps1 builds and deploys it next to the exe. -->
+    <Compile Include="..\FileConverterExtension\PathHelpers.cs" Link="Shared\ExtensionPathHelpers.cs" />
+    <Compile Include="..\FileConverterExtension\XmlHelpers.cs" Link="Shared\ExtensionXmlHelpers.cs" />
+  </ItemGroup>
+  <ItemGroup>
+    <Page Remove="Application.xaml" />
+    <ApplicationDefinition Include="Application.xaml" />
+    <Resource Include="Resources\**\*.ico;Resources\**\*.png;Resources\**\*.gif" />
+    <None Remove="Resources\**" />
+    <Compile Update="Properties\Resources.Designer.cs" AutoGen="True" DesignTime="True" DependentUpon="Resources.resx" />
+    <Compile Update="Properties\Resources.en.Designer.cs" AutoGen="True" DesignTime="True" DependentUpon="Resources.en.resx" />
+    <Compile Update="Properties\Settings.Designer.cs" AutoGen="True" DesignTimeSharedInput="True" DependentUpon="Settings.settings" />
+    <EmbeddedResource Update="Properties\Resources.resx" Generator="PublicResXFileCodeGenerator" LastGenOutput="Resources.Designer.cs" />
+    <None Update="Properties\Settings.settings" Generator="SettingsSingleFileGenerator" LastGenOutput="Settings.Designer.cs" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="..\..\Middleware\ffmpeg\ffmpeg.exe" Link="ffmpeg.exe" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\Middleware\gs\gsdll64.dll" Link="gsdll64.dll" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\Middleware\gs\gswin64c.exe" Link="gswin64c.exe" CopyToOutputDirectory="PreserveNewest" />
+    <None Update="Settings.default.xml" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>
