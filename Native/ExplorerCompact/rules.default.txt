@@ -2,6 +2,8 @@
 ; 52, not 48: the command bar checks that its expanded height fits in the header before
 ; opening its overflow (See more) downwards; at 48 it doesn't, so the menu opened upwards.
 @header-height 52
+; Minimize, maximize and close are drawn 48 DIP tall (Windows' "Tall" title bar, the only
+; taller size it has) to fill the header. "@caption-buttons stock" keeps Windows' own.
 
 ; remove tabs, address bar, search
 FileExplorerTabControl       Visibility = Microsoft.UI.Xaml.Visibility : Collapsed

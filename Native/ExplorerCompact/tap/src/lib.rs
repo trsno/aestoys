@@ -11,6 +11,7 @@
 //! - The header height comes from a vtable hook (see `height.rs`).
 #![allow(non_snake_case)]
 
+mod caption;
 mod height;
 mod ops;
 mod rules;
@@ -137,6 +138,7 @@ fn refresh_state() -> bool {
         log("header-height is set but the height hook is unavailable; leaving Explorer stock");
     }
     *RULES.lock().unwrap() = Some(Arc::new(if active { rules::load() } else { Vec::new() }));
+    TALL_CAPTION.store(!rules::option("caption-buttons").is_some_and(|v| v.eq_ignore_ascii_case("stock")), Ordering::Release);
     ACTIVE.store(active, Ordering::Release);
     log(&format!("state: {}", if active { "on" } else { "off" }));
     active
@@ -539,6 +541,7 @@ unsafe extern "system" fn subclass_scaffold(hwnd: HWND, lparam: LPARAM) -> BOOL 
             fit_drag_window(hwnd);
             update_region(hwnd);
         });
+        guard("caption buttons", (), || sync_caption_buttons(GetAncestor(hwnd, GA_ROOT)));
         let mut existing = 0usize;
         if !GetWindowSubclass(hwnd, Some(scaffold_proc), SCAFFOLD_SUBCLASS, Some(&mut existing)).as_bool() {
             let ok = SetWindowSubclass(hwnd, Some(scaffold_proc), SCAFFOLD_SUBCLASS, 0).as_bool();
@@ -549,6 +552,27 @@ unsafe extern "system" fn subclass_scaffold(hwnd: HWND, lparam: LPARAM) -> BOOL 
         }
     }
     BOOL(1)
+}
+
+/// Tall caption buttons with the layout (`@caption-buttons stock` keeps Windows' own).
+static TALL_CAPTION: AtomicBool = AtomicBool::new(true);
+/// Per window: caption buttons tall, and with which theme's colours (so the timer only redoes changes).
+static CAPTION: Mutex<Option<HashMap<isize, (bool, bool)>>> = Mutex::new(None);
+
+/// Caption buttons as tall as the header (48 DIP, the only taller size Windows offers) while
+/// the layout is on, else stock. Re-done when the light/dark app theme changes.
+unsafe fn sync_caption_buttons(root: HWND) {
+    let tall = ACTIVE.load(Ordering::Acquire) && TALL_CAPTION.load(Ordering::Acquire);
+    let light = tall && caption::light_theme();
+    let mut cache = CAPTION.lock().unwrap();
+    let cache = map(&mut cache);
+    // A window never touched that should stay stock is left alone.
+    let had = cache.get(&(root.0 as isize)).copied().unwrap_or((false, false));
+    if had == (tall, light) {
+        return;
+    }
+    caption::set_height_option(root, if tall { caption::TALL } else { caption::STANDARD });
+    cache.insert(root.0 as isize, (tall, light));
 }
 
 /// Whether an element sits in the navigation buttons or the command bar, and
@@ -836,6 +860,7 @@ unsafe extern "system" fn scaffold_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lp
     }
     if msg == WM_NCDESTROY {
         map(&mut REGIONS.lock().unwrap()).remove(&(hwnd.0 as isize));
+        map(&mut CAPTION.lock().unwrap()).remove(&(GetAncestor(hwnd, GA_ROOT).0 as isize));
         let _ = RemoveWindowSubclass(hwnd, Some(scaffold_proc), id);
     }
     DefSubclassProc(hwnd, msg, wparam, lparam)
