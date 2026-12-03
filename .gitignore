@@ -12,3 +12,6 @@ Native/NilesoftShell/src/bin/*.exp
 Native/NilesoftShell/src/bin/*.lib
 Native/NilesoftShell/src/bin/*.pdb
 Native/NilesoftShell/src/bin/*.log
+
+# File Converter: aestoys downloads the latest ffmpeg.exe itself (Features/Tools/FileConverterTool.cs)
+Native/FileConverter/Middleware/ffmpeg/ffmpeg.exe

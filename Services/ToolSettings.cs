@@ -204,6 +204,8 @@ public sealed class FileConverterSettings
     public bool Enabled { get; set; } = false;
     /// <summary>Set once a File Converter installed on its own was looked for (it switches this on).</summary>
     public bool InstallChecked { get; set; } = false;
+    /// <summary>Last time a newer ffmpeg build was looked for (aestoys downloads ffmpeg.exe itself).</summary>
+    public DateTime FfmpegChecked { get; set; }
 }
 
 public sealed class ExplorerAddonsSettings

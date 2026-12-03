@@ -54,7 +54,8 @@
     <None Update="Properties\Settings.settings" Generator="SettingsSingleFileGenerator" LastGenOutput="Settings.Designer.cs" />
   </ItemGroup>
   <ItemGroup>
-    <None Include="..\..\Middleware\ffmpeg\ffmpeg.exe" Link="ffmpeg.exe" CopyToOutputDirectory="PreserveNewest" />
+    <!-- Optional: aestoys leaves ffmpeg.exe out of its copy and downloads the latest build itself. -->
+    <None Include="..\..\Middleware\ffmpeg\ffmpeg.exe" Link="ffmpeg.exe" CopyToOutputDirectory="PreserveNewest" Condition="Exists('..\..\Middleware\ffmpeg\ffmpeg.exe')" />
     <None Include="..\..\Middleware\gs\gsdll64.dll" Link="gsdll64.dll" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\..\Middleware\gs\gswin64c.exe" Link="gswin64c.exe" CopyToOutputDirectory="PreserveNewest" />
     <None Update="Settings.default.xml" CopyToOutputDirectory="PreserveNewest" />

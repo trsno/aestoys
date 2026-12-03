@@ -232,7 +232,19 @@ public sealed class ToolsPage : Page
             () => T.FileConverter.Enabled, v => T.FileConverter.Enabled = v, body =>
             {
                 body.Children.Add(Action("Presets, output formats and folders", "Open File Converter settings", Features.Tools.FileConverterTool.OpenSettings));
-                body.Children.Add(Note("Presets and settings are kept in %LOCALAPPDATA%\\FileConverter, also while this is off. The menu is registered for your account only, so it needs no administrator rights."));
+                var ffBtn = new Wpf.Ui.Controls.Button { Content = "Update ffmpeg", VerticalAlignment = VerticalAlignment.Center };
+                string FfLabel() => Features.Tools.FileConverterTool.FfmpegVersion() is { } v ? $"ffmpeg {v} (audio and video)" : "ffmpeg (audio and video): not downloaded yet";
+                var ffRow = Row(FfLabel(), ffBtn);
+                ffBtn.Click += async (_, _) =>
+                {
+                    ffBtn.IsEnabled = false; ffBtn.Content = "Downloading…";
+                    string r = await Features.Tools.FileConverterTool.UpdateFfmpegAsync(App.Settings, quiet: true);
+                    App.Notify("File Converter", r);
+                    ffBtn.Content = "Update ffmpeg"; ffBtn.IsEnabled = true;
+                    if (ffRow.Children.OfType<TextBlock>().FirstOrDefault() is { } t) t.Text = FfLabel();
+                };
+                body.Children.Add(ffRow);
+                body.Children.Add(Note("Presets and settings are kept in %LOCALAPPDATA%\\FileConverter, also while this is off. The menu is registered for your account only, so it needs no administrator rights. ffmpeg is gyan.dev's release \"essentials\" build, downloaded from its GitHub mirror and checked against its SHA-256; aestoys looks for a newer one once a week."));
             });
         Tool(SymbolRegular.Eye24, "Eye rest reminders", $"Every {T.EyeRest.IntervalMinutes} minutes, a reminder to look away from the screen for 20 seconds (also in the tray menu)",
             () => T.EyeRest.Enabled, v => T.EyeRest.Enabled = v, body =>

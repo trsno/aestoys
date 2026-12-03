@@ -60,6 +60,111 @@ public static class FileConverterTool
         bool firstTime = Register(dll);
         if (firstTime) RunQuiet("--post-install-init");   // default presets, as the installer does
         CleanOldBuilds(dll);
+        // ffmpeg.exe isn't shipped: fetch it when missing, and look for a newer build once a week.
+        if (!File.Exists(Ffmpeg) || DateTime.Now - s.FfmpegChecked > TimeSpan.FromDays(7))
+            _ = UpdateFfmpegAsync(settings, quiet: File.Exists(Ffmpeg));
+    }
+
+    // ------------------------------------------------------------------ ffmpeg
+
+    // gyan.dev's "essentials" release build (one static ffmpeg.exe, GPL), from gyan's own GitHub mirror:
+    // gyan.dev itself serves the app only a few KB/s, GitHub's CDN the same file at full speed, and the
+    // release data carries each package's SHA-256.
+    private const string FfmpegReleaseApi = "https://api.github.com/repos/GyanD/codexffmpeg/releases/latest";
+    public static string Ffmpeg => Path.Combine(Folder, "ffmpeg.exe");
+    private static string FfmpegVersionFile => Path.Combine(Folder, "ffmpeg.version");
+    private static int _ffmpegBusy;
+
+    /// <summary>The installed ffmpeg version (as gyan.dev names it), or null when there is none.</summary>
+    public static string? FfmpegVersion()
+    {
+        if (!File.Exists(Ffmpeg)) return null;
+        try { if (File.Exists(FfmpegVersionFile)) return File.ReadAllText(FfmpegVersionFile).Trim(); } catch { }
+        try
+        {
+            // A copy that came without a version file: ask it ("ffmpeg version 8.0.1-essentials_build-...").
+            using var p = Process.Start(new ProcessStartInfo(Ffmpeg, "-hide_banner -version") { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true })!;
+            string line = p.StandardOutput.ReadLine() ?? "";
+            p.WaitForExit(5000);
+            var m = System.Text.RegularExpressions.Regex.Match(line, @"^ffmpeg version (\d+(?:\.\d+)*)");
+            if (m.Success) { File.WriteAllText(FfmpegVersionFile, m.Groups[1].Value); return m.Groups[1].Value; }
+        }
+        catch { }
+        return "unknown";
+    }
+
+    public static bool FfmpegUpdating => _ffmpegBusy != 0;
+
+    /// <summary>
+    /// Downloads the latest ffmpeg.exe into fileconverter\ when it's missing or older. The package is
+    /// checked against the SHA-256 GitHub lists for it before anything is replaced. A running conversion keeps the
+    /// old copy (renamed aside), the next one gets the new one. Returns a line for the user.
+    /// </summary>
+    public static async System.Threading.Tasks.Task<string> UpdateFfmpegAsync(AppSettings settings, bool quiet)
+    {
+        if (System.Threading.Interlocked.Exchange(ref _ffmpegBusy, 1) != 0) return "ffmpeg is already being downloaded.";
+        string tmpZip = Path.Combine(Folder, "ffmpeg.download.zip"), tmpExe = Ffmpeg + ".new";
+        try
+        {
+            if (!Directory.Exists(Folder)) return "File Converter isn't in this copy of aestoys.";
+            using var http = new System.Net.Http.HttpClient { Timeout = TimeSpan.FromMinutes(20) };
+            http.DefaultRequestHeaders.UserAgent.ParseAdd("aestoys");
+            http.DefaultRequestHeaders.Accept.ParseAdd("application/vnd.github+json");
+            using var release = System.Text.Json.JsonDocument.Parse(await http.GetStringAsync(FfmpegReleaseApi));
+            string latest = release.RootElement.GetProperty("tag_name").GetString() ?? "";
+            if (!System.Text.RegularExpressions.Regex.IsMatch(latest, @"^\d+(\.\d+)*$")) throw new InvalidDataException("unexpected version \"" + latest + "\"");
+            var asset = release.RootElement.GetProperty("assets").EnumerateArray()
+                .FirstOrDefault(a => a.GetProperty("name").GetString() == $"ffmpeg-{latest}-essentials_build.zip");
+            if (asset.ValueKind != System.Text.Json.JsonValueKind.Object) throw new InvalidDataException($"no essentials package in release {latest}");
+            string url = asset.GetProperty("browser_download_url").GetString()!;
+            string want = (asset.TryGetProperty("digest", out var d) ? d.GetString() ?? "" : "").Replace("sha256:", "").ToLowerInvariant();
+            if (want.Length != 64) throw new InvalidDataException("the release has no SHA-256 for the package");
+            string? have = await System.Threading.Tasks.Task.Run(FfmpegVersion);
+            settings.Tools.FileConverter.FfmpegChecked = DateTime.Now;
+            settings.Save();
+            if (have == latest) return $"ffmpeg {latest} is the latest.";
+
+            using (var resp = await http.GetAsync(url, System.Net.Http.HttpCompletionOption.ResponseHeadersRead))
+            {
+                resp.EnsureSuccessStatusCode();
+                await using var src = await resp.Content.ReadAsStreamAsync();
+                await using var dst = File.Create(tmpZip);
+                await src.CopyToAsync(dst);
+            }
+            string got;
+            await using (var f = File.OpenRead(tmpZip))
+                got = Convert.ToHexString(await System.Security.Cryptography.SHA256.HashDataAsync(f)).ToLowerInvariant();
+            if (got != want) throw new InvalidDataException("the download doesn't match its SHA-256");
+            await System.Threading.Tasks.Task.Run(() =>
+            {
+                using var zip = System.IO.Compression.ZipFile.OpenRead(tmpZip);
+                var entry = zip.Entries.FirstOrDefault(e => e.FullName.EndsWith("/bin/ffmpeg.exe", StringComparison.OrdinalIgnoreCase))
+                    ?? throw new InvalidDataException("no bin/ffmpeg.exe in the package");
+                System.IO.Compression.ZipFileExtensions.ExtractToFile(entry, tmpExe, true);
+            });
+            string old = Ffmpeg + ".old";
+            try { File.Delete(old); } catch { }
+            if (File.Exists(Ffmpeg)) File.Move(Ffmpeg, old, true);   // renaming works while it runs
+            File.Move(tmpExe, Ffmpeg);
+            try { File.Delete(old); } catch { }
+            File.WriteAllText(FfmpegVersionFile, latest);
+            App.Log($"file converter: ffmpeg {have ?? "(none)"} -> {latest}");
+            string msg = have is null ? $"ffmpeg {latest} downloaded." : $"ffmpeg updated from {have} to {latest}.";
+            if (!quiet || have is not null) App.Notify("File Converter", msg);
+            return msg;
+        }
+        catch (Exception ex)
+        {
+            App.Log("file converter: ffmpeg download: " + ex.Message);
+            if (!quiet) App.Notify("File Converter", "Couldn't download ffmpeg: " + ex.Message);
+            return "Couldn't download ffmpeg: " + ex.Message;
+        }
+        finally
+        {
+            try { File.Delete(tmpZip); } catch { }
+            try { File.Delete(tmpExe); } catch { }
+            System.Threading.Interlocked.Exchange(ref _ffmpegBusy, 0);
+        }
     }
 
     /// <summary>Opens File Converter's own settings (presets, formats).</summary>
