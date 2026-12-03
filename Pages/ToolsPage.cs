@@ -199,7 +199,7 @@ public sealed class ToolsPage : Page
                 body.Children.Add(Choice("STL model colour", colours.Select(c => c.Item1).ToArray(), () => Math.Max(0, Array.FindIndex(colours, c => c.Item2.Equals(T.ExplorerAddons.StlColor, StringComparison.OrdinalIgnoreCase))), v => T.ExplorerAddons.StlColor = colours[v].Item2));
                 body.Children.Add(Note("They run in Windows' own preview and thumbnail hosts, not in File Explorer. Previews never load anything from the internet; links open in your browser. Thumbnails already cached by Windows update when the file changes."));
             });
-        Tool(SymbolRegular.ListBar24, "Context menu", "File Explorer's right-click menu through Nilesoft Shell: choose which items show always, only with Shift held, or never",
+        Tool(SymbolRegular.TextBulletListLtr24, "Context menu", "File Explorer's right-click menu through Nilesoft Shell: choose which items show always, only with Shift held, or never",
             () => T.ContextMenu.Enabled, v => T.ContextMenu.Enabled = v, body =>
             {
                 if (Features.Tools.NilesoftShell.InstallerVersionPresent())

@@ -230,6 +230,14 @@ public partial class App : Application
         catch (Exception ex) { Log("tools: " + ex); }
         ApplyFeatureSettings();
         Services.MemProfile.Mark("feature settings applied");
+        // WPF-UI's title bar is 48 DIP but its template pins minimize/maximize/close at 30 and to
+        // the top; let them fill the bar like Windows' own (a local value beats the template's).
+        EventManager.RegisterClassHandler(typeof(Wpf.Ui.Controls.TitleBar), FrameworkElement.LoadedEvent, new RoutedEventHandler((o, _) =>
+        {
+            if (o is not Wpf.Ui.Controls.TitleBar bar || bar.Template is null) return;
+            foreach (var name in new[] { "PART_HelpButton", "PART_MinimizeButton", "PART_MaximizeButton", "PART_CloseButton" })
+                if (bar.Template.FindName(name, bar) is FrameworkElement b) b.Height = bar.ActualHeight > 0 ? bar.ActualHeight : 48;
+        }));
         if (Services.MemProfile.On)
         {
             // Which WPF window gets drawn first (that is when WPF's GPU renderer loads).
