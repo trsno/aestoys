@@ -157,7 +157,7 @@ public sealed class ToolsPage : Page
                 body.Children.Add(Row("Gemini API key (from aistudio.google.com)", key));
                 body.Children.Add(Text("Gemini model", 260, () => T.TextExtractor.GeminiModel, v => T.TextExtractor.GeminiModel = v.Trim().Length > 0 ? v.Trim() : "gemini-flash-latest"));
                 body.Children.Add(Text("Extra instructions for Gemini (optional)", 260, () => T.TextExtractor.GeminiInstructions, v => T.TextExtractor.GeminiInstructions = v));
-                body.Children.Add(Note("With Gemini on, the selected area is sent to Google. The key is stored encrypted for your Windows account. If Gemini fails, Windows OCR is used."));
+                body.Children.Add(Note("With Gemini on, the selected area is sent to Google. The key is stored encrypted for your Windows account. If Gemini fails, Windows OCR is used. Gemini is told not to guess: words it can't read come out as <null>, and if nothing is readable no text is copied."));
             });
 
         Tool(SymbolRegular.Eyedropper24, "Color Picker", $"{T.ColorPicker.Hotkey} picks a colour from anywhere on screen and copies it as {T.ColorPicker.CopiedFormat}",

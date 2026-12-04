@@ -167,7 +167,13 @@ internal sealed class TextExtractor : IDisposable
                     string model = string.IsNullOrWhiteSpace(S.GeminiModel) ? "gemini-flash-latest" : S.GeminiModel;
                     text = await GeminiOcr.ReadAsync(png, key, model, S.Gemini == GeminiOcrMode.CorrectOcr ? local ?? "" : null, S.GeminiInstructions, cts.Token);
                     engine = "Gemini";
-                    if (string.IsNullOrWhiteSpace(text))
+                    if (text == GeminiOcr.Unreadable)
+                    {
+                        // Gemini says nothing is legible: trust that rather than Windows OCR's guesses.
+                        text = "";
+                        note = "Gemini couldn't read any text";
+                    }
+                    else if (string.IsNullOrWhiteSpace(text))
                     {
                         // Nothing back (no text, or the reply was blocked): see what Windows reads.
                         local ??= (await Task.Run(() => WindowsOcr.RecognizeAsync(crop, lang))).Text;
