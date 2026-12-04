@@ -24,6 +24,9 @@ internal static class GeminiOcr
     /// <summary>What Gemini answers when there is no text it can read.</summary>
     public const string Unreadable = "<null>";
 
+    /// <summary>The lighter model tried when the chosen one stays overloaded.</summary>
+    private const string FallbackModel = "gemini-flash-lite-latest";
+
     private const string SystemPrompt =
         "You are a precise OCR engine. Your only job is to copy, completely and exactly, the text that is visibly present in the image. " +
         "You never guess, complete, infer, correct or invent text.\n\n" +
@@ -70,19 +73,41 @@ internal static class GeminiOcr
             ["generationConfig"] = new JsonObject { ["temperature"] = 0 },
         };
 
-        using var req = new HttpRequestMessage(HttpMethod.Post, Endpoint + Uri.EscapeDataString(model.Trim()) + ":generateContent")
+        // Google answers 503 (model overloaded) or 500 in busy spells: retry, then try the lighter
+        // model, which is usually less loaded, before giving up.
+        string bodyJson = body.ToJsonString();
+        model = model.Trim();
+        var attempts = new System.Collections.Generic.List<(string Model, int DelayMs)> { (model, 0), (model, 1500) };
+        if (!model.Equals(FallbackModel, StringComparison.OrdinalIgnoreCase)) attempts.Add((FallbackModel, 0));
+        else attempts.Add((model, 4000));
+
+        string json = "";
+        for (int i = 0; ; i++)
         {
-            Content = new StringContent(body.ToJsonString(), Encoding.UTF8, "application/json"),
-        };
-        req.Headers.Add("x-goog-api-key", apiKey);
-        using var res = await Http.SendAsync(req, cancel).ConfigureAwait(false);
-        string json = await res.Content.ReadAsStringAsync(cancel).ConfigureAwait(false);
-        using var doc = JsonDocument.Parse(json);
-        if (!res.IsSuccessStatusCode)
-        {
-            string msg = doc.RootElement.TryGetProperty("error", out var e) && e.TryGetProperty("message", out var m) ? m.GetString() ?? "" : "";
-            throw new InvalidOperationException($"HTTP {(int)res.StatusCode}{(msg.Length > 0 ? ": " + msg : "")}");
+            if (attempts[i].DelayMs > 0) await Task.Delay(attempts[i].DelayMs, cancel).ConfigureAwait(false);
+            using var req = new HttpRequestMessage(HttpMethod.Post, Endpoint + Uri.EscapeDataString(attempts[i].Model) + ":generateContent")
+            {
+                Content = new StringContent(bodyJson, Encoding.UTF8, "application/json"),
+            };
+            req.Headers.Add("x-goog-api-key", apiKey);
+            using var res = await Http.SendAsync(req, cancel).ConfigureAwait(false);
+            json = await res.Content.ReadAsStringAsync(cancel).ConfigureAwait(false);
+            if (res.IsSuccessStatusCode) break;
+            int code = (int)res.StatusCode;
+            string msg = "";
+            try
+            {
+                using var err = JsonDocument.Parse(json);
+                if (err.RootElement.TryGetProperty("error", out var e) && e.TryGetProperty("message", out var m)) msg = m.GetString() ?? "";
+            }
+            catch (JsonException) { }
+            App.Log($"text extractor: gemini {attempts[i].Model} attempt {i + 1}: HTTP {code} {msg}");
+            bool busy = code is 500 or 503 or 504;
+            if (!busy || i == attempts.Count - 1)
+                throw new InvalidOperationException(code == 503 ? "Google's Gemini servers are busy, try again later"
+                    : $"HTTP {code}{(msg.Length > 0 ? ": " + msg : "")}");
         }
+        using var doc = JsonDocument.Parse(json);
 
         var sb = new StringBuilder();
         if (doc.RootElement.TryGetProperty("candidates", out var cands) && cands.GetArrayLength() > 0
