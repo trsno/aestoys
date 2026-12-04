@@ -183,7 +183,8 @@ internal sealed class TextExtractor : IDisposable
                 catch (Exception e) when (!cts.IsCancellationRequested)
                 {
                     App.Log("text extractor: gemini: " + e.Message);
-                    note = "Gemini failed, used Windows OCR";
+                    note = e is TaskCanceledException ? "Gemini took too long, used Windows OCR"
+                        : $"Gemini failed ({(e.Message.Length > 60 ? e.Message[..60] + "…" : e.Message)}), used Windows OCR";
                     local ??= (await Task.Run(() => WindowsOcr.RecognizeAsync(crop, lang))).Text;
                     text = local;
                 }

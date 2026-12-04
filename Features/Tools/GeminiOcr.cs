@@ -19,7 +19,7 @@ namespace Aestoys.Features.Tools;
 internal static class GeminiOcr
 {
     private const string Endpoint = "https://generativelanguage.googleapis.com/v1beta/models/";
-    private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(30) };
+    private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(90) };
 
     /// <summary>What Gemini answers when there is no text it can read.</summary>
     public const string Unreadable = "<null>";
