@@ -148,8 +148,18 @@ internal sealed class TextExtractor : IDisposable
         if (S.Sounds) Log("shutter", UiSounds.Capture());
         string key = S.Gemini == GeminiOcrMode.Off ? "" : Secret.Unprotect(S.GeminiKey);
         bool gemini = key.Length > 0;
+        string model = string.IsNullOrWhiteSpace(S.GeminiModel) ? "gemini-flash-latest" : S.GeminiModel.Trim();
         string note = S.Gemini != GeminiOcrMode.Off && !gemini ? "No Gemini API key set, used Windows OCR" : "";
-        _indicator.Show(anchor, gemini ? "Reading with Gemini" : "Reading text", Indicator.Kind.Busy);
+        bool fellBack = false, finished = false;
+        // Busy steps only while this read is the current one and hasn't shown its result yet, so a
+        // late update can't bring the spinner back over a result or over the next read.
+        void Busy(string text, string detail)
+        {
+            if (finished || _work != cts || cts.IsCancellationRequested) return;
+            _indicator.Show(anchor, text, Indicator.Kind.Busy, detail);
+            if (demo) App.Log($"text extractor demo: indicator busy: {text} [{detail}]");
+        }
+        Busy(gemini ? "Reading with Gemini" : "Reading text", gemini ? model : "");
 
         string text = "", engine = "Windows OCR";
         try
@@ -164,9 +174,11 @@ internal sealed class TextExtractor : IDisposable
                 {
                     byte[] png;
                     using (var ms = new MemoryStream()) { crop.Save(ms, ImageFormat.Png); png = ms.ToArray(); }
-                    string model = string.IsNullOrWhiteSpace(S.GeminiModel) ? "gemini-flash-latest" : S.GeminiModel;
-                    text = await GeminiOcr.ReadAsync(png, key, model, S.Gemini == GeminiOcrMode.CorrectOcr ? local ?? "" : null, S.GeminiInstructions, cts.Token);
-                    engine = "Gemini";
+                    var r = await GeminiOcr.ReadAsync(png, key, model, S.Gemini == GeminiOcrMode.CorrectOcr ? local ?? "" : null, S.GeminiInstructions,
+                        (t, d) => _ui.BeginInvoke(() => Busy(t, d)), cts.Token);
+                    text = r.Text;
+                    engine = r.Model.Equals(model, StringComparison.OrdinalIgnoreCase) ? "Gemini" : "Gemini Flash-Lite";
+                    App.Log($"text extractor: read by {r.Model}");
                     if (text == GeminiOcr.Unreadable)
                     {
                         // Gemini says nothing is legible: trust that rather than Windows OCR's guesses.
@@ -176,15 +188,18 @@ internal sealed class TextExtractor : IDisposable
                     else if (string.IsNullOrWhiteSpace(text))
                     {
                         // Nothing back (no text, or the reply was blocked): see what Windows reads.
+                        Busy("Reading with Windows OCR", "Gemini returned nothing");
                         local ??= (await Task.Run(() => WindowsOcr.RecognizeAsync(crop, lang))).Text;
-                        if (!string.IsNullOrWhiteSpace(local)) { text = local; engine = "Windows OCR"; note = "Gemini returned nothing, used Windows OCR"; }
+                        if (!string.IsNullOrWhiteSpace(local)) { text = local; engine = "Windows OCR"; note = "Windows OCR: Gemini returned nothing"; fellBack = true; }
                     }
                 }
                 catch (Exception e) when (!cts.IsCancellationRequested)
                 {
                     App.Log("text extractor: gemini: " + e.Message);
-                    note = e is TaskCanceledException ? "Gemini took too long, used Windows OCR"
-                        : $"Gemini failed ({(e.Message.Length > 60 ? e.Message[..60] + "…" : e.Message)}), used Windows OCR";
+                    string reason = GeminiOcr.ShortReason(e);
+                    note = "Windows OCR: " + reason;
+                    fellBack = true;
+                    Busy("Reading with Windows OCR", reason);
                     local ??= (await Task.Run(() => WindowsOcr.RecognizeAsync(crop, lang))).Text;
                     text = local;
                 }
@@ -195,12 +210,14 @@ internal sealed class TextExtractor : IDisposable
         {
             App.Log("text extractor: " + e);
             if (cts.IsCancellationRequested) return;
+            finished = true;
             if (S.Sounds) UiSounds.Nothing();
             _indicator.Show(anchor, "Couldn't read the text", Indicator.Kind.Failed, e.Message);
             return;
         }
         finally { crop.Dispose(); }
         if (cts.IsCancellationRequested) return;
+        finished = true;
 
         if (singleLine) text = Regex.Replace(text, @"\s*\n\s*", " ").Trim();
         // Don't cut the shutter off: a new PlaySound stops the one playing.
@@ -210,7 +227,7 @@ internal sealed class TextExtractor : IDisposable
         {
             if (S.Sounds) Log("nothing", UiSounds.Nothing());
             _indicator.Show(anchor, "No text found", Indicator.Kind.Failed, note);
-            if (demo) App.Log($"text extractor demo: {area} -> (no text) [{engine}]");
+            if (demo) App.Log($"text extractor demo: {area} -> (no text) [{engine}] {note}");
             return;
         }
 
@@ -219,7 +236,14 @@ internal sealed class TextExtractor : IDisposable
         if (S.Sounds) Log("done", UiSounds.Done());
         int lines = text.Split('\n').Length;
         string what = lines > 1 ? $"{lines} lines" : text.Length <= 24 ? $"“{text}”" : $"{text.Length} characters";
-        _indicator.Show(anchor, demo ? $"Read {what}" : $"Copied {what}", Indicator.Kind.Done, note.Length > 0 ? note : engine == "Gemini" ? "Read by Gemini" : "");
+        int unreadable = engine.StartsWith("Gemini") ? Regex.Matches(text, @"(?i)<null>").Count : 0;
+        string detail = note.Length > 0 ? note
+            : engine == "Gemini" ? "Read by Gemini"
+            : engine == "Gemini Flash-Lite" ? "Read by Flash-Lite, Gemini was busy" : "";
+        if (unreadable > 0) detail += (detail.Length > 0 ? " · " : "") + (unreadable == 1 ? "1 part unreadable" : $"{unreadable} parts unreadable");
+        var kind = fellBack || unreadable > 0 ? Indicator.Kind.Warning : Indicator.Kind.Done;
+        _indicator.Show(anchor, demo ? $"Read {what}" : $"Copied {what}", kind, detail);
+        if (demo) App.Log($"text extractor demo: indicator {kind}: {(demo ? "Read" : "Copied")} {what} [{detail}]");
     }
 
     private void Log(string what, bool played) { if (_demo) App.Log($"text extractor demo: sound {what} played={played}"); }
@@ -263,6 +287,7 @@ internal sealed class TextExtractor : IDisposable
                 App.Log($"text extractor demo: click without drag -> still selecting={_selecting}");
                 await Task.Delay(400);
                 o.Script(Overlay.Input.Down, Forms.MouseButtons.Right, at);
+                if (!o.IsDisposed) o.Script(Overlay.Input.Up, Forms.MouseButtons.Right, at);   // a right-click cancels on its release
                 App.Log($"text extractor demo: right-click -> selecting={_selecting}, overlays={_overlays.Count}");
             }
         }
@@ -580,7 +605,7 @@ internal sealed class TextExtractor : IDisposable
     /// </summary>
     private sealed class Indicator : IDisposable
     {
-        public enum Kind { Busy, Done, Failed }
+        public enum Kind { Busy, Done, Warning, Failed }
 
         public static readonly string IconFont = FontExists("Segoe Fluent Icons") ? "Segoe Fluent Icons" : "Segoe MDL2 Assets";
         private LayeredWindow? _window;
@@ -589,6 +614,8 @@ internal sealed class TextExtractor : IDisposable
         private string _text = "", _detail = "";
         private Kind _kind;
         private int _frame;
+        /// <summary>Time since the spinner first came up; it keeps running while the busy text changes.</summary>
+        private readonly System.Diagnostics.Stopwatch _busyFor = new();
 
         public Indicator()
         {
@@ -598,10 +625,18 @@ internal sealed class TextExtractor : IDisposable
 
         public void Show(Point anchor, string text, Kind kind, string detail = "")
         {
+            if (kind == Kind.Busy && (_kind != Kind.Busy || !_spin.IsEnabled || _anchor != anchor)) _busyFor.Restart();
             _anchor = anchor; _text = text; _kind = kind; _detail = detail ?? "";
             _window ??= new LayeredWindow(clickThrough: true);
             _hide.Stop();
-            if (kind == Kind.Busy) _spin.Start(); else { _spin.Stop(); _hide.Interval = TimeSpan.FromMilliseconds(detail.Length > 0 ? 2600 : 1600); _hide.Start(); }
+            if (kind == Kind.Busy) _spin.Start();
+            else
+            {
+                _spin.Stop(); _busyFor.Reset();
+                // Warnings and failures stay up long enough to read why.
+                _hide.Interval = TimeSpan.FromMilliseconds(kind is Kind.Warning or Kind.Failed ? 4500 : _detail.Length > 0 ? 2600 : 1600);
+                _hide.Start();
+            }
             Draw();
         }
 
@@ -626,10 +661,19 @@ internal sealed class TextExtractor : IDisposable
             using var small = new Font("Segoe UI", 11f * s, GraphicsUnit.Pixel);
             using var icon = new Font(IconFont, 13f * s, GraphicsUnit.Pixel);
             var flags = Forms.TextFormatFlags.NoPadding | Forms.TextFormatFlags.SingleLine;
+            // Busy for a while: count the seconds on the detail line. The width is measured with the
+            // widest count it can show (digits are all the same width), so the pill doesn't jiggle.
+            string detail = _detail, widest = _detail;
+            if (_kind == Kind.Busy && _detail.Length > 0)
+            {
+                int secs = (int)_busyFor.Elapsed.TotalSeconds;
+                if (secs >= 3) detail = $"{_detail} · {secs} s";
+                widest = $"{_detail} · {(secs >= 100 ? "000" : "00")} s";
+            }
             var ts = Forms.TextRenderer.MeasureText(_text, font, Size.Empty, flags);
-            var ds = _detail.Length > 0 ? Forms.TextRenderer.MeasureText(_detail, small, Size.Empty, flags) : Size.Empty;
+            var ds = widest.Length > 0 ? Forms.TextRenderer.MeasureText(widest, small, Size.Empty, flags) : Size.Empty;
             int pad = (int)(14 * s), iconW = (int)(18 * s), gap = (int)(9 * s);
-            int h = (int)((_detail.Length > 0 ? 50 : 36) * s);
+            int h = (int)((detail.Length > 0 ? 50 : 36) * s);
             int w = pad + iconW + gap + Math.Max(ts.Width, ds.Width) + pad;
             int shadow = (int)(8 * s);
 
@@ -665,19 +709,20 @@ internal sealed class TextExtractor : IDisposable
                 }
                 else
                 {
-                    var color = _kind == Kind.Done ? Lighten(accent) : Color.FromArgb(255, 160, 150);
+                    var color = _kind switch { Kind.Done => Lighten(accent), Kind.Warning => Color.FromArgb(255, 205, 95), _ => Color.FromArgb(255, 160, 150) };
                     using var b = new SolidBrush(color);
                     using var sf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center };
-                    g.DrawString(_kind == Kind.Done ? "" : "", icon, b, iconRect, sf);
+                    // Check mark; warning triangle when it fell back or parts were unreadable; X when nothing was read.
+                    g.DrawString(_kind switch { Kind.Done => "", Kind.Warning => "", _ => "" }, icon, b, iconRect, sf);
                 }
 
                 int tx = r.X + pad + iconW + gap;
                 using var fore = new SolidBrush(Color.FromArgb(245, 245, 245));
                 using var dim = new SolidBrush(Color.FromArgb(175, 175, 175));
-                if (_detail.Length > 0)
+                if (detail.Length > 0)
                 {
                     g.DrawString(_text, font, fore, tx, r.Y + h * 0.17f);
-                    g.DrawString(_detail, small, dim, tx, r.Y + h * 0.52f);
+                    g.DrawString(detail, small, dim, tx, r.Y + h * 0.52f);
                 }
                 else
                 {

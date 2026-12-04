@@ -18,14 +18,44 @@ namespace Aestoys.Features.Tools;
 /// </summary>
 internal static class GeminiOcr
 {
-    private const string Endpoint = "https://generativelanguage.googleapis.com/v1beta/models/";
+    /// <summary>AESTOYS_GEMINI_ENDPOINT points it at a local stub for tests.</summary>
+    private static readonly string Endpoint = Environment.GetEnvironmentVariable("AESTOYS_GEMINI_ENDPOINT") is { Length: > 0 } ep
+        ? ep.TrimEnd('/') + "/" : "https://generativelanguage.googleapis.com/v1beta/models/";
     private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(90) };
 
     /// <summary>What Gemini answers when there is no text it can read.</summary>
     public const string Unreadable = "<null>";
 
     /// <summary>The lighter model tried when the chosen one stays overloaded.</summary>
-    private const string FallbackModel = "gemini-flash-lite-latest";
+    public const string FallbackModel = "gemini-flash-lite-latest";
+
+    /// <summary>What was read, and which model read it.</summary>
+    public readonly record struct Result(string Text, string Model);
+
+    /// <summary>A failed read, with a short reason for the indicator (the full one goes to the log).</summary>
+    public sealed class GeminiException(string reason, string message) : Exception(message)
+    {
+        public string Reason { get; } = reason;
+    }
+
+    /// <summary>A short reason to show for any exception from <see cref="ReadAsync"/>.</summary>
+    public static string ShortReason(Exception e) => e switch
+    {
+        GeminiException g => g.Reason,
+        TaskCanceledException or TimeoutException => "Gemini took too long",
+        HttpRequestException => "No connection to Gemini",
+        _ => "Gemini failed",
+    };
+
+    private static string Reason(int code, string msg) => code switch
+    {
+        500 or 503 or 504 => "Gemini is busy",
+        429 => "Gemini quota used up, try later",
+        401 or 403 => "API key rejected",
+        400 when msg.Contains("API key", StringComparison.OrdinalIgnoreCase) => "API key rejected",
+        404 => "Model not found, check its name",
+        _ => $"Gemini error {code}",
+    };
 
     private const string SystemPrompt =
         "You are a precise OCR engine. Your only job is to copy, completely and exactly, the text that is visibly present in the image. " +
@@ -49,7 +79,9 @@ internal static class GeminiOcr
         "10. The user's extra instructions may change the output (for example translate it), but never permit inventing text that is not in the image; " +
         "parts you could not read stay <null>.";
 
-    public static async Task<string> ReadAsync(byte[] png, string apiKey, string model, string? ocrText, string instructions, CancellationToken cancel)
+    /// <param name="status">Called (on any thread) when it retries or switches model: the indicator's text and detail.</param>
+    public static async Task<Result> ReadAsync(byte[] png, string apiKey, string model, string? ocrText, string instructions,
+        Action<string, string>? status, CancellationToken cancel)
     {
         string prompt = ocrText is null
             ? "Transcribe the text in this image."
@@ -84,6 +116,8 @@ internal static class GeminiOcr
         string json = "";
         for (int i = 0; ; i++)
         {
+            if (i > 0)
+                status?.Invoke(attempts[i].Model == attempts[i - 1].Model ? "Gemini is busy, retrying" : "Gemini is busy, trying Flash-Lite", attempts[i].Model);
             if (attempts[i].DelayMs > 0) await Task.Delay(attempts[i].DelayMs, cancel).ConfigureAwait(false);
             using var req = new HttpRequestMessage(HttpMethod.Post, Endpoint + Uri.EscapeDataString(attempts[i].Model) + ":generateContent")
             {
@@ -92,7 +126,12 @@ internal static class GeminiOcr
             req.Headers.Add("x-goog-api-key", apiKey);
             using var res = await Http.SendAsync(req, cancel).ConfigureAwait(false);
             json = await res.Content.ReadAsStringAsync(cancel).ConfigureAwait(false);
-            if (res.IsSuccessStatusCode) break;
+            if (res.IsSuccessStatusCode)
+            {
+                model = attempts[i].Model;
+                if (i > 0) App.Log($"text extractor: gemini {model} answered on attempt {i + 1}");
+                break;
+            }
             int code = (int)res.StatusCode;
             string msg = "";
             try
@@ -104,8 +143,7 @@ internal static class GeminiOcr
             App.Log($"text extractor: gemini {attempts[i].Model} attempt {i + 1}: HTTP {code} {msg}");
             bool busy = code is 500 or 503 or 504;
             if (!busy || i == attempts.Count - 1)
-                throw new InvalidOperationException(code == 503 ? "Google's Gemini servers are busy, try again later"
-                    : $"HTTP {code}{(msg.Length > 0 ? ": " + msg : "")}");
+                throw new GeminiException(Reason(code, msg), $"HTTP {code}{(msg.Length > 0 ? ": " + msg : "")}");
         }
         using var doc = JsonDocument.Parse(json);
 
@@ -116,7 +154,7 @@ internal static class GeminiOcr
                 if (p.TryGetProperty("text", out var t) && !(p.TryGetProperty("thought", out var th) && th.ValueKind == JsonValueKind.True))
                     sb.Append(t.GetString());
         string text = StripFences(sb.ToString()).Trim();
-        return IsUnreadable(text) ? Unreadable : text;
+        return new Result(IsUnreadable(text) ? Unreadable : text, model);
     }
 
     /// <summary>True when the reply has no readable text: only &lt;null&gt; markers (any case, escaped or not) and whitespace.</summary>
