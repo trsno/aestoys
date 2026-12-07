@@ -387,23 +387,34 @@ HRESULT __stdcall CoCreateInstanceHook(REFCLSID rclsid, LPUNKNOWN pUnkOuter, DWO
 	auto is_local_server = (dwClsContext & CLSCTX_LOCAL_SERVER) != 0;
 	auto is_inproc_server = (dwClsContext & CLSCTX_INPROC_SERVER) != 0;
 
+	// Block the Windows 11 menu even before the config has loaded: Shell will load
+	// it when TrackPopupMenu runs. Without this, the first right-click after Explorer
+	// starts can show the Windows 11 menu if the config hasn't been parsed yet (#24).
+	// settings.priority is still honoured once the config is there.
+	if(!_initializer.Status.Disabled && (is_inproc_server || is_local_server) &&
+	   rclsid == IID_FileExplorerContextMenu /*&& riid == {706461D1-AC5F-4730-BFE3-CAC6CAD5EF5E}*/)
+	{
+		auto process = true;
+		if(_initializer.cache && _initializer.cache->settings.priority)
+		{
+			Context context;
+			Object obj = context.Eval(_initializer.cache->settings.priority).move();
+			if(obj.is_number())
+				process = obj;
+		}
+
+		if(process)
+			return E_NOINTERFACE;
+	}
+
 	if(_initializer.cache && (is_inproc_server || is_local_server))
 	{
 		auto hr = E_NOINTERFACE; //CLASS_E_CLASSNOTAVAILABLE;
 		auto process = true;
 
-		if(rclsid == IID_FileExplorerContextMenu /*&& riid == {706461D1-AC5F-4730-BFE3-CAC6CAD5EF5E}*/)
+		if(rclsid == IID_FileExplorerContextMenu)
 		{
-			if(_initializer.cache->settings.priority)
-			{
-				Context context;
-				Object obj = context.Eval(_initializer.cache->settings.priority).move();
-				if(obj.is_number())
-					process = obj;
-			}
-
-			if(process)
-				return hr;
+			// Handled above: priority let the Windows 11 menu through.
 		}
 		else
 		{
