@@ -251,7 +251,7 @@ public sealed class ToolsPage : Page
             {
                 body.Children.Add(WallpaperEditor());
                 body.Children.Add(Text("Colour around pictures that don't fill the screen", 100, () => T.Wallpaper.Background, v => T.Wallpaper.Background = v));
-                body.Children.Add(Note("aestoys draws one image per virtual desktop that covers all monitors, and gives it to that desktop with Windows' \"Span\" position, so switching desktops needs nothing from aestoys and costs nothing. Images are drawn again only when a picture, its sizing or the monitor layout changes; they're kept in %LOCALAPPDATA%\\aestoys\\wallpaper. A picture for one desktop wins over \"Every desktop\"; monitors without a picture are left in the colour above. Switching this off puts each desktop's previous wallpaper back."));
+                body.Children.Add(Note("aestoys draws one image per virtual desktop that covers all monitors, and gives it to that desktop with Windows' \"Span\" position, so Windows switches them with the desktop by itself. Windows is put in picture mode while this is on. Images are drawn again only when a picture, its sizing or the monitor layout changes; they're kept in %LOCALAPPDATA%\\aestoys\\wallpaper. A picture for one desktop wins over \"Every desktop\"; monitors without a picture are left in the colour above. Switching this off puts each desktop's previous wallpaper back (or the solid colour, if that was what you had)."));
             });
         Tool(SymbolRegular.Eye24, "Eye rest reminders", $"Every {T.EyeRest.IntervalMinutes} minutes, a reminder to look away from the screen for 20 seconds (also in the tray menu)",
             () => T.EyeRest.Enabled, v => T.EyeRest.Enabled = v, body =>

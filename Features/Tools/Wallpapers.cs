@@ -44,6 +44,24 @@ public static class Wallpapers
         uint GetBackgroundColor();
         void SetPosition(int position);
         int GetPosition();
+        [PreserveSig] int SetSlideshow(IntPtr items);
+        [PreserveSig] int GetSlideshow(out IntPtr items);
+        [PreserveSig] int SetSlideshowOptions(int options, uint ms);
+        [PreserveSig] int GetSlideshowOptions(out int options, out uint ms);
+        [PreserveSig] int AdvanceSlideshow(IntPtr monitorId, int direction);
+        [PreserveSig] int GetStatus(out int state);
+        [PreserveSig] int Enable([MarshalAs(UnmanagedType.Bool)] bool enable);   // does nothing on 26320
+    }
+
+    /// <summary>Windows' background type: 0 picture, 1 solid colour, 2 slideshow, 3 Spotlight.</summary>
+    private static int BackgroundType()
+    {
+        try
+        {
+            using var k = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Explorer\Wallpapers");
+            return k?.GetValue("BackgroundType") is int t ? t : 0;
+        }
+        catch { return 0; }
     }
 
     [ComImport, Guid("C2CF3110-460E-4fc1-B9D0-8A1C0C9CC4BD")]
@@ -149,14 +167,22 @@ public static class Wallpapers
     private static void ShowCurrent(string[] ids, bool force = false)
     {
         var (_, index) = VirtualDesktops.State();
-        if (index < 0 || index >= ids.Length || !_planned.TryGetValue(ids[index], out var file) || !File.Exists(file)) return;
+        if (index < 0 || index >= ids.Length || !_planned.TryGetValue(ids[index], out var file)) return;
+        if (file.Length > 0 && !File.Exists(file)) return;
         if (!force && string.Equals(ShownWallpaper(), file, StringComparison.OrdinalIgnoreCase)) return;
         // Don't fight anything that keeps changing it back: once per desktop and image every 10 s at most.
         if (!force && _shown.Desktop == ids[index] && _shown.File == file && DateTime.UtcNow - _shown.When < TimeSpan.FromSeconds(10)) return;
         _shown = (ids[index], file, DateTime.UtcNow);
         try
         {
-            // Changes the current desktop only (checked on 26320), and makes Windows redraw.
+            if (file.Length == 0)
+            {
+                // No picture: Windows' solid colour (an empty wallpaper; the current desktop only).
+                SystemParametersInfo(0x0014 /* SPI_SETDESKWALLPAPER */, 0, "", 3 /* update ini, send change */);
+                return;
+            }
+            // Changes the current desktop only (checked on 26320), and makes Windows redraw; it also
+            // switches Windows to picture mode from a solid colour or slideshow.
             var dw = (IDesktopWallpaper)new DesktopWallpaperClass();
             dw.SetWallpaper(null, file);
             Marshal.ReleaseComObject(dw);
@@ -164,6 +190,9 @@ public static class Wallpapers
         catch (Exception ex) { App.Log("wallpapers: show: " + ex.Message); }
     }
     private static bool _hooked;
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern bool SystemParametersInfo(uint action, uint param, string value, uint flags);
 
     /// <summary>Called whenever settings change (UI thread). Cheap when nothing changed.</summary>
     public static void Apply(AppSettings settings)
@@ -181,12 +210,10 @@ public static class Wallpapers
             // Docking, sleep and resolution changes come in bursts with half-known monitors: wait them out.
             SystemEvents.DisplaySettingsChanged += (_, _) => App.Current?.Dispatcher.BeginInvoke(() => Schedule(App.Settings, 2000));
         }
-        // A desktop added (Windows gives it the default wallpaper) or removed: re-check. Reading two
-        // registry values every 2 s costs next to nothing.
-        // Also: Windows stores each desktop's wallpaper but doesn't always redraw it, so after a switch
-        // the current desktop's picture is put on screen with the documented call when needed.
-        // Three registry reads every half second cost next to nothing.
-        _watch ??= new DispatcherTimer(TimeSpan.FromMilliseconds(500), DispatcherPriority.Background, (_, _) =>
+        // Every 2 s, a few registry reads: a desktop added (Windows gives it the default wallpaper) or
+        // removed means a new run; and if something else put another picture on screen (another app,
+        // a slideshow), the current desktop's is put back. Windows itself redraws on desktop switches.
+        _watch ??= new DispatcherTimer(TimeSpan.FromSeconds(2), DispatcherPriority.Background, (_, _) =>
         {
             if (!App.Settings.Tools.Wallpaper.Enabled) return;
             var ids = VirtualDesktops.DesktopIds();
@@ -216,10 +243,19 @@ public static class Wallpapers
         _debounce.Start();
     }
 
-    private static void OnDebounce(object? sender, EventArgs e)
+    private static bool _running, _again;
+    private static string _drawInfo = "";
+
+    private static async void OnDebounce(object? sender, EventArgs e)
     {
         _debounce!.Stop();
-        _ = RunAsync(App.Settings);
+        // Two runs at once would draw the same file; one waits for the other and then runs once.
+        if (_running) { _again = true; return; }
+        _running = true;
+        try { await RunAsync(App.Settings); }
+        catch (Exception ex) { App.Log("wallpapers: " + ex.Message); }
+        finally { _running = false; }
+        if (_again) { _again = false; Schedule(App.Settings, 100); }
     }
 
     /// <summary>What one desktop's image is made of.</summary>
@@ -262,9 +298,12 @@ public static class Wallpapers
         var missing = plans.Select(p => p).GroupBy(p => p.File).Select(g => g.First()).Where(p => !File.Exists(p.File)).ToList();
         if (missing.Count > 0)
         {
+            var sw = System.Diagnostics.Stopwatch.StartNew();
             try { await Task.Run(() => { foreach (var p in missing) Compose(p); }); }
             catch (Exception ex) { App.Log("wallpapers: " + ex.Message); return; }
+            _drawInfo = $" in {sw.ElapsedMilliseconds} ms";
         }
+        else _drawInfo = "";
         if (gen != _generation) return;   // settings changed meanwhile: the newer run takes over
 
         bool changed = false;
@@ -287,8 +326,10 @@ public static class Wallpapers
             catch (EntryPointNotFoundException) { App.Log("wallpapers: this VirtualDesktopAccessor.dll can't set wallpapers (an older build)"); return; }
         }
         _planned = plans.ToDictionary(p => p.DesktopId, p => p.File, StringComparer.OrdinalIgnoreCase);
-        ShowCurrent(desktops, force: changed);
-        if (changed) App.Log($"wallpapers: {plans.Count} desktop(s) up to date, {missing.Count} image(s) drawn");
+        // In solid colour or slideshow mode the pictures above are stored but not shown; the documented
+        // call switches Windows to picture mode (for every desktop).
+        ShowCurrent(desktops, force: BackgroundType() != 0);
+        if (changed || missing.Count > 0) App.Log($"wallpapers: {plans.Count} desktop(s) up to date, {missing.Count} image(s) drawn{_drawInfo}");
         CleanUp();
     }
 
@@ -296,8 +337,9 @@ public static class Wallpapers
     private static WallpaperRule? Previous(WallpaperSettings s, string desktop)
     {
         if (s.Before is null) return null;
-        if (!s.Before.TryGetValue(desktop, out var image) || string.IsNullOrEmpty(image))
-            image = s.Before.Values.FirstOrDefault(v => !string.IsNullOrEmpty(v));
+        // "" = a solid colour. A desktop added since gets the first desktop's.
+        if (!s.Before.TryGetValue(desktop, out var image))
+            image = s.Before.Values.FirstOrDefault() ?? "";
         if (string.IsNullOrEmpty(image) || !File.Exists(image)) return null;
         // DESKTOP_WALLPAPER_POSITION: center, tile, stretch, fit, fill, span.
         var fit = s.BeforePosition switch { 0 => WallpaperFit.Center, 1 => WallpaperFit.Tile, 2 => WallpaperFit.Stretch, 3 => WallpaperFit.Fit, _ => WallpaperFit.Fill };
@@ -343,16 +385,17 @@ public static class Wallpapers
             g.PixelOffsetMode = PixelOffsetMode.HighQuality;
             g.CompositingQuality = CompositingQuality.HighQuality;
             g.SmoothingMode = SmoothingMode.None;
-            foreach (var (area, rule) in p.Areas)
+            // Grouped by picture: each is decoded once (the previous wallpaper is often on several
+            // monitors) and released before the next, so memory is the canvas plus one picture.
+            foreach (var group in p.Areas.Where(a => a.Rule is not null).GroupBy(a => a.Rule!.Image, StringComparer.OrdinalIgnoreCase))
             {
-                if (rule is null) continue;
-                var r = area with { X = area.X - p.Canvas.X, Y = area.Y - p.Canvas.Y };
                 try
                 {
-                    using var img = Load(rule.Image);
-                    Draw(g, img, r, rule.Fit);
+                    using var img = Load(group.Key);
+                    foreach (var (area, rule) in group)
+                        Draw(g, img.Image, area with { X = area.X - p.Canvas.X, Y = area.Y - p.Canvas.Y }, rule!.Fit);
                 }
-                catch (Exception ex) { App.Log($"wallpapers: {rule.Image}: {ex.Message}"); }
+                catch (Exception ex) { App.Log($"wallpapers: {group.Key}: {ex.Message}"); }
             }
         }
         // Written aside and renamed, so Windows never reads a half-written file.
@@ -397,13 +440,20 @@ public static class Wallpapers
 
     /// <summary>Reads a picture the right way up (EXIF orientation). Formats GDI+ can't read (WebP,
     /// HEIC, AVIF with Windows' codecs) go through WIC.</summary>
-    private static Bitmap Load(string path)
+    private sealed class Loaded(Image image, Stream? stream) : IDisposable
     {
+        public Image Image { get; } = image;
+        public void Dispose() { Image.Dispose(); stream?.Dispose(); }
+    }
+
+    private static Loaded Load(string path)
+    {
+        FileStream? fs = null;
         try
         {
-            using var fs = File.OpenRead(path);
-            using var src = Image.FromStream(fs, false, true);
-            var bmp = new Bitmap(src);   // own copy: the stream can close
+            // GDI+ reads from the stream while the picture is in use, so it stays open (no second copy).
+            fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 1 << 16);
+            var src = Image.FromStream(fs, false, false);
             if (src.PropertyIdList.Contains(0x0112))
             {
                 var flip = src.GetPropertyItem(0x0112)?.Value?[0] switch
@@ -412,19 +462,20 @@ public static class Wallpapers
                     5 => RotateFlipType.Rotate90FlipX, 6 => RotateFlipType.Rotate90FlipNone, 7 => RotateFlipType.Rotate270FlipX,
                     8 => RotateFlipType.Rotate270FlipNone, _ => RotateFlipType.RotateNoneFlipNone,
                 };
-                bmp.RotateFlip(flip);
+                src.RotateFlip(flip);
             }
-            return bmp;
+            return new Loaded(src, fs);
         }
         catch (Exception) when (File.Exists(path))
         {
+            fs?.Dispose();
             var frame = System.Windows.Media.Imaging.BitmapFrame.Create(new Uri(path), System.Windows.Media.Imaging.BitmapCreateOptions.IgnoreColorProfile, System.Windows.Media.Imaging.BitmapCacheOption.OnLoad);
             var conv = new System.Windows.Media.Imaging.FormatConvertedBitmap(frame, System.Windows.Media.PixelFormats.Bgra32, null, 0);
             var bmp = new Bitmap(conv.PixelWidth, conv.PixelHeight, PixelFormat.Format32bppArgb);
             var data = bmp.LockBits(new Rectangle(0, 0, bmp.Width, bmp.Height), ImageLockMode.WriteOnly, PixelFormat.Format32bppArgb);
             try { conv.CopyPixels(System.Windows.Int32Rect.Empty, data.Scan0, data.Stride * data.Height, data.Stride); }
             finally { bmp.UnlockBits(data); }
-            return bmp;
+            return new Loaded(bmp, null);
         }
     }
 
@@ -449,8 +500,10 @@ public static class Wallpapers
             try { File.Copy(source, copy, false); } catch { return path; }
             return copies[source] = copy;
         }
+        bool picture = BackgroundType() == 0;   // else a solid colour, slideshow or Spotlight: kept as a solid colour
         s.Before = desktops.ToDictionary(d => d, d =>
         {
+            if (!picture) return "";
             string now = VirtualDesktops.DesktopWallpaper(d);
             if (string.IsNullOrEmpty(now)) return "";
             // A copy from an earlier time: keep using it. Another drawn image (settings lost): nothing worth keeping.
@@ -483,19 +536,20 @@ public static class Wallpapers
             }
             string[] ids = VirtualDesktops.DesktopIds();
             bool failed = false;
+            var old = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             for (int i = 0; i < ids.Length; i++)
             {
-                // A desktop added since gets the first desktop's old picture.
-                var old = Previous(s, ids[i])?.Image;
-                if (old is not null && !string.Equals(VirtualDesktops.DesktopWallpaper(ids[i]), old, StringComparison.OrdinalIgnoreCase)
-                    && VirtualDesktops.SetDesktopWallpaper(i, old) != 1)
+                // "" (a solid colour) also when the old picture is gone.
+                string o = Previous(s, ids[i])?.Image ?? "";
+                old[ids[i]] = o;
+                if (!string.Equals(VirtualDesktops.DesktopWallpaper(ids[i]), o, StringComparison.OrdinalIgnoreCase)
+                    && VirtualDesktops.SetDesktopWallpaper(i, o) != 1)
                     failed = true;
             }
             // Keep what's needed to try again (the next settings change or start).
             if (failed) { App.Log("wallpapers: restore: a desktop refused its previous wallpaper"); return; }
             // Put it on screen too (Windows doesn't redraw for the call above).
-            _planned = ids.Select(id => (id, Previous(s, id)?.Image)).Where(x => x.Image is not null)
-                .ToDictionary(x => x.id, x => x.Image!, StringComparer.OrdinalIgnoreCase);
+            _planned = old;
             ShowCurrent(ids, force: true);
             _planned = new(StringComparer.OrdinalIgnoreCase);
         }
