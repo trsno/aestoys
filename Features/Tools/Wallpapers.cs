@@ -1,0 +1,483 @@
+using System;
+using System.Collections.Generic;
+using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.Drawing.Imaging;
+using System.IO;
+using System.Linq;
+using System.Runtime.InteropServices;
+using System.Security.Cryptography;
+using System.Text;
+using System.Threading.Tasks;
+using System.Windows.Threading;
+using Aestoys.Features.Desktops;
+using Aestoys.Services;
+using Microsoft.Win32;
+
+namespace Aestoys.Features.Tools;
+
+/// <summary>
+/// A picture per monitor, per virtual desktop, each with its own sizing.
+/// <para>Windows can't do that reliably itself: the picture position (fill, fit, …) is one setting
+/// for all monitors, and per-monitor pictures and per-desktop pictures don't combine. So aestoys
+/// draws one image per virtual desktop covering all monitors exactly (in physical pixels, from
+/// IDesktopWallpaper's monitor rectangles), with each monitor's picture placed in its own area, and
+/// gives it to that desktop with Windows' "Span" position. Windows then switches the wallpaper with
+/// the desktop by itself: nothing runs in aestoys at switch time.</para>
+/// <para>Images are only drawn again when something they depend on changes (pictures, sizing,
+/// monitor layout, colour): files are named by a hash of all of it, and a desktop is only given a
+/// new file when its current one differs, since every change makes Windows reload the wallpaper.</para>
+/// </summary>
+public static class Wallpapers
+{
+    // ------------------------------------------------------------------ Windows' wallpaper API
+
+    [ComImport, Guid("B92B56A9-8B55-4E14-9A89-0199BBB6F93B"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface IDesktopWallpaper
+    {
+        void SetWallpaper([MarshalAs(UnmanagedType.LPWStr)] string? monitorId, [MarshalAs(UnmanagedType.LPWStr)] string wallpaper);
+        [return: MarshalAs(UnmanagedType.LPWStr)] string GetWallpaper([MarshalAs(UnmanagedType.LPWStr)] string? monitorId);
+        [return: MarshalAs(UnmanagedType.LPWStr)] string GetMonitorDevicePathAt(uint index);
+        uint GetMonitorDevicePathCount();
+        [PreserveSig] int GetMonitorRECT([MarshalAs(UnmanagedType.LPWStr)] string monitorId, out RECT rect);
+        void SetBackgroundColor(uint color);
+        uint GetBackgroundColor();
+        void SetPosition(int position);
+        int GetPosition();
+    }
+
+    [ComImport, Guid("C2CF3110-460E-4fc1-B9D0-8A1C0C9CC4BD")]
+    private class DesktopWallpaperClass { }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct RECT { public int Left, Top, Right, Bottom; }
+
+    private const int PositionSpan = 5;   // DWPOS_SPAN
+
+    /// <summary>A connected monitor: ID (device path), name, and rectangle in physical pixels.</summary>
+    public sealed record Monitor(string Id, string Name, Rectangle Bounds);
+
+    /// <summary>Connected monitors, left to right. Call on the UI thread.</summary>
+    public static List<Monitor> Monitors()
+    {
+        var list = new List<Monitor>();
+        try
+        {
+            var dw = (IDesktopWallpaper)new DesktopWallpaperClass();
+            var names = MonitorNames();
+            uint n = dw.GetMonitorDevicePathCount();
+            for (uint i = 0; i < n; i++)
+            {
+                string id;
+                try { id = dw.GetMonitorDevicePathAt(i); } catch { continue; }
+                // Fails (or is empty) for a monitor Windows knows but isn't showing anything on.
+                if (string.IsNullOrEmpty(id) || dw.GetMonitorRECT(id, out var r) != 0 || r.Right <= r.Left || r.Bottom <= r.Top) continue;
+                names.TryGetValue(id, out var name);
+                list.Add(new Monitor(id, string.IsNullOrWhiteSpace(name) ? $"Monitor {list.Count + 1}" : name, Rectangle.FromLTRB(r.Left, r.Top, r.Right, r.Bottom)));
+            }
+            Marshal.ReleaseComObject(dw);
+        }
+        catch (Exception ex) { App.Log("wallpapers: monitors: " + ex.Message); }
+        return list.OrderBy(m => m.Bounds.Left).ThenBy(m => m.Bounds.Top).ToList();
+    }
+
+    // ------------------------------------------------------------------ monitor names (EDID, via DisplayConfig)
+
+    [DllImport("user32.dll")] private static extern int GetDisplayConfigBufferSizes(uint flags, out uint paths, out uint modes);
+    [DllImport("user32.dll")] private static extern int QueryDisplayConfig(uint flags, ref uint paths, [Out] byte[] pathArray, ref uint modes, [Out] byte[] modeArray, IntPtr topology);
+    [DllImport("user32.dll")] private static extern int DisplayConfigGetDeviceInfo(ref TargetName request);
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    private struct TargetName
+    {
+        public int Type, Size;
+        public uint AdapterLow; public int AdapterHigh; public uint Id;
+        public uint Flags, OutputTechnology; public ushort EdidManufacture, EdidProduct; public uint ConnectorInstance;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 64)] public string FriendlyName;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)] public string DevicePath;
+    }
+
+    /// <summary>Device path → the monitor's own name ("LG ULTRAWIDE"), for active displays.</summary>
+    private static Dictionary<string, string> MonitorNames()
+    {
+        var names = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        try
+        {
+            const uint QDC_ONLY_ACTIVE_PATHS = 2;
+            const int PathSize = 72, ModeSize = 64;   // DISPLAYCONFIG_PATH_INFO, DISPLAYCONFIG_MODE_INFO
+            if (GetDisplayConfigBufferSizes(QDC_ONLY_ACTIVE_PATHS, out uint np, out uint nm) != 0) return names;
+            var paths = new byte[np * PathSize];
+            var modes = new byte[nm * ModeSize];
+            if (QueryDisplayConfig(QDC_ONLY_ACTIVE_PATHS, ref np, paths, ref nm, modes, IntPtr.Zero) != 0) return names;
+            for (int i = 0; i < np; i++)
+            {
+                int t = i * PathSize + 20;   // targetInfo: adapterId (8), id (4)
+                var req = new TargetName
+                {
+                    Type = 2, // DISPLAYCONFIG_DEVICE_INFO_GET_TARGET_NAME
+                    Size = Marshal.SizeOf<TargetName>(),
+                    AdapterLow = BitConverter.ToUInt32(paths, t), AdapterHigh = BitConverter.ToInt32(paths, t + 4), Id = BitConverter.ToUInt32(paths, t + 8),
+                };
+                if (DisplayConfigGetDeviceInfo(ref req) == 0 && !string.IsNullOrEmpty(req.DevicePath))
+                    // Laptop panels usually have no name of their own.
+                    names[req.DevicePath] = !string.IsNullOrWhiteSpace(req.FriendlyName) ? req.FriendlyName
+                        : req.OutputTechnology == 0x80000000 ? "Built-in display" : "";
+            }
+        }
+        catch { }
+        return names;
+    }
+
+    // ------------------------------------------------------------------ applying
+
+    private static readonly string Folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "aestoys", "wallpaper");
+    private static DispatcherTimer? _debounce, _watch;
+    private static int _generation;
+    private static string _desktopsKey = "";
+    private static bool _hooked;
+
+    /// <summary>Called whenever settings change (UI thread). Cheap when nothing changed.</summary>
+    public static void Apply(AppSettings settings)
+    {
+        var s = settings.Tools.Wallpaper;
+        if (!s.Enabled || s.Rules.All(r => string.IsNullOrWhiteSpace(r.Image)))
+        {
+            Stop();
+            if (s.Before is not null) Restore(settings);
+            return;
+        }
+        if (!_hooked)
+        {
+            _hooked = true;
+            // Docking, sleep and resolution changes come in bursts with half-known monitors: wait them out.
+            SystemEvents.DisplaySettingsChanged += (_, _) => App.Current?.Dispatcher.BeginInvoke(() => Schedule(App.Settings, 2000));
+        }
+        // A desktop added (Windows gives it the default wallpaper) or removed: re-check. Reading two
+        // registry values every 2 s costs next to nothing.
+        _watch ??= new DispatcherTimer(TimeSpan.FromSeconds(2), DispatcherPriority.Background, (_, _) =>
+        {
+            string key = string.Join(",", VirtualDesktops.DesktopIds());
+            if (key != _desktopsKey && App.Settings.Tools.Wallpaper.Enabled) Schedule(App.Settings, 300);
+        }, Dispatcher.CurrentDispatcher);
+        _watch.Start();
+        Schedule(settings, 400);
+    }
+
+    private static void Stop()
+    {
+        _watch?.Stop();
+        _debounce?.Stop();
+        _generation++;
+    }
+
+    private static void Schedule(AppSettings settings, int delayMs)
+    {
+        if (!settings.Tools.Wallpaper.Enabled) return;
+        _debounce ??= new DispatcherTimer(DispatcherPriority.Background, Dispatcher.CurrentDispatcher);
+        _debounce.Stop();
+        _debounce.Interval = TimeSpan.FromMilliseconds(delayMs);
+        _debounce.Tick -= OnDebounce;
+        _debounce.Tick += OnDebounce;
+        _debounce.Start();
+    }
+
+    private static void OnDebounce(object? sender, EventArgs e)
+    {
+        _debounce!.Stop();
+        _ = RunAsync(App.Settings);
+    }
+
+    /// <summary>What one desktop's image is made of.</summary>
+    private sealed record Plan(string DesktopId, int Number, Rectangle Canvas, List<(Rectangle Area, WallpaperRule? Rule)> Areas, Color Background, string File);
+
+    private static async Task RunAsync(AppSettings settings)
+    {
+        int gen = ++_generation;
+        var s = settings.Tools.Wallpaper;
+        var monitors = Monitors();
+        string[] desktops = VirtualDesktops.DesktopIds();
+        if (monitors.Count == 0 || desktops.Length == 0) return;
+        var (count, current) = VirtualDesktops.State();
+        if (!VirtualDesktops.DllAgrees(count, current))
+        {
+            App.Log("wallpapers: VirtualDesktopAccessor.dll is missing or disagrees with the registry; not changing wallpapers");
+            return;
+        }
+        if (s.Before is null) SaveBefore(settings, desktops);
+
+        var canvas = monitors.Select(m => m.Bounds).Aggregate(Rectangle.Union);
+        var background = ParseColour(s.Background);
+        var plans = new List<Plan>();
+        for (int i = 0; i < desktops.Length; i++)
+        {
+            string d = desktops[i];
+            var areas = new List<(Rectangle, WallpaperRule?)>();
+            bool any = false;
+            foreach (var m in monitors)
+            {
+                var rule = Pick(s.Rules, m.Id, d) ?? Pick(s.Rules, m.Id, "");
+                if (rule is not null) any = true;
+                areas.Add((m.Bounds, rule));
+            }
+            if (!any) continue;   // no picture for any monitor of this desktop: leave it as it is
+            plans.Add(new Plan(d, i, canvas, areas, background, Path.Combine(Folder, Hash(canvas, areas, background) + ".jpg")));
+        }
+        // No picture for any connected monitor (say, only a docked monitor has one): change nothing,
+        // above all not the position, which would stretch the current wallpaper across all monitors.
+        if (plans.Count == 0) return;
+
+        // Draw the images that don't exist yet, off the UI thread.
+        var missing = plans.Select(p => p).GroupBy(p => p.File).Select(g => g.First()).Where(p => !File.Exists(p.File)).ToList();
+        if (missing.Count > 0)
+        {
+            try { await Task.Run(() => { foreach (var p in missing) Compose(p); }); }
+            catch (Exception ex) { App.Log("wallpapers: " + ex.Message); return; }
+        }
+        if (gen != _generation) return;   // settings changed meanwhile: the newer run takes over
+
+        bool changed = false;
+        try
+        {
+            var dw = (IDesktopWallpaper)new DesktopWallpaperClass();
+            if (dw.GetPosition() != PositionSpan) { dw.SetPosition(PositionSpan); changed = true; }
+            Marshal.ReleaseComObject(dw);
+        }
+        catch (Exception ex) { App.Log("wallpapers: position: " + ex.Message); }
+        EnsureJpegQuality(settings);
+        foreach (var p in plans)
+        {
+            if (string.Equals(VirtualDesktops.DesktopWallpaper(p.DesktopId), p.File, StringComparison.OrdinalIgnoreCase)) continue;
+            try
+            {
+                if (VirtualDesktops.SetDesktopWallpaper(p.Number, p.File) != 1) App.Log($"wallpapers: desktop {p.Number + 1} refused the wallpaper");
+                else changed = true;
+            }
+            catch (EntryPointNotFoundException) { App.Log("wallpapers: this VirtualDesktopAccessor.dll can't set wallpapers (an older build)"); return; }
+        }
+        _desktopsKey = string.Join(",", desktops);
+        if (changed) App.Log($"wallpapers: {plans.Count} desktop(s) up to date, {missing.Count} image(s) drawn");
+        CleanUp();
+    }
+
+    private static WallpaperRule? Pick(List<WallpaperRule> rules, string monitor, string desktop) =>
+        rules.LastOrDefault(r => !string.IsNullOrWhiteSpace(r.Image) && string.Equals(r.Monitor, monitor, StringComparison.OrdinalIgnoreCase)
+            && string.Equals(r.Desktop ?? "", desktop, StringComparison.OrdinalIgnoreCase));
+
+    private static string Hash(Rectangle canvas, List<(Rectangle Area, WallpaperRule? Rule)> areas, Color background)
+    {
+        var sb = new StringBuilder().Append("v1|").Append(canvas).Append('|').Append(background.ToArgb());
+        foreach (var (area, rule) in areas)
+        {
+            sb.Append('|').Append(area);
+            if (rule is null) { sb.Append(":none"); continue; }
+            var f = new FileInfo(rule.Image);
+            sb.Append(':').Append(f.FullName.ToLowerInvariant()).Append(':').Append(f.Exists ? f.Length : -1).Append(':')
+              .Append(f.Exists ? f.LastWriteTimeUtc.Ticks : 0).Append(':').Append(rule.Fit);
+        }
+        return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(sb.ToString())))[..20].ToLowerInvariant();
+    }
+
+    private static Color ParseColour(string? hex)
+    {
+        try { var c = ColorTranslator.FromHtml(string.IsNullOrWhiteSpace(hex) ? "#000000" : hex.Trim()); return Color.FromArgb(255, c); }
+        catch { return Color.Black; }
+    }
+
+    // ------------------------------------------------------------------ drawing
+
+    /// <summary>Draws one desktop's image: each monitor's picture in its own rectangle. Pictures are
+    /// read one at a time and released straight away, so memory is the canvas plus one picture.</summary>
+    private static void Compose(Plan p)
+    {
+        Directory.CreateDirectory(Folder);
+        using var canvas = new Bitmap(p.Canvas.Width, p.Canvas.Height, PixelFormat.Format24bppRgb);
+        using (var g = Graphics.FromImage(canvas))
+        {
+            g.Clear(p.Background);
+            g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+            g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+            g.CompositingQuality = CompositingQuality.HighQuality;
+            g.SmoothingMode = SmoothingMode.None;
+            foreach (var (area, rule) in p.Areas)
+            {
+                if (rule is null) continue;
+                var r = area with { X = area.X - p.Canvas.X, Y = area.Y - p.Canvas.Y };
+                try
+                {
+                    using var img = Load(rule.Image);
+                    Draw(g, img, r, rule.Fit);
+                }
+                catch (Exception ex) { App.Log($"wallpapers: {rule.Image}: {ex.Message}"); }
+            }
+        }
+        // Written aside and renamed, so Windows never reads a half-written file.
+        string tmp = p.File + ".tmp";
+        var jpeg = ImageCodecInfo.GetImageEncoders().First(c => c.FormatID == ImageFormat.Jpeg.Guid);
+        using (var ep = new EncoderParameters(1))
+        {
+            ep.Param[0] = new EncoderParameter(System.Drawing.Imaging.Encoder.Quality, 95L);
+            canvas.Save(tmp, jpeg, ep);
+        }
+        File.Move(tmp, p.File, true);
+    }
+
+    private static void Draw(Graphics g, Image img, Rectangle r, WallpaperFit fit)
+    {
+        var state = g.Save();
+        g.SetClip(r);
+        using var attrs = new ImageAttributes();
+        attrs.SetWrapMode(WrapMode.TileFlipXY);   // no faint border at scaled edges
+        double sx = (double)r.Width / img.Width, sy = (double)r.Height / img.Height;
+        switch (fit)
+        {
+            case WallpaperFit.Tile:
+                using (var brush = new TextureBrush(img, WrapMode.Tile))
+                {
+                    brush.TranslateTransform(r.X, r.Y);
+                    g.FillRectangle(brush, r);
+                }
+                break;
+            case WallpaperFit.Stretch:
+                g.DrawImage(img, r, 0, 0, img.Width, img.Height, GraphicsUnit.Pixel, attrs);
+                break;
+            default:
+                double scale = fit switch { WallpaperFit.Fill => Math.Max(sx, sy), WallpaperFit.Fit => Math.Min(sx, sy), _ => 1.0 };
+                int w = (int)Math.Round(img.Width * scale), h = (int)Math.Round(img.Height * scale);
+                var dest = new Rectangle(r.X + (r.Width - w) / 2, r.Y + (r.Height - h) / 2, w, h);
+                g.DrawImage(img, dest, 0, 0, img.Width, img.Height, GraphicsUnit.Pixel, attrs);
+                break;
+        }
+        g.Restore(state);
+    }
+
+    /// <summary>Reads a picture the right way up (EXIF orientation). Formats GDI+ can't read (WebP,
+    /// HEIC, AVIF with Windows' codecs) go through WIC.</summary>
+    private static Bitmap Load(string path)
+    {
+        try
+        {
+            using var fs = File.OpenRead(path);
+            using var src = Image.FromStream(fs, false, true);
+            var bmp = new Bitmap(src);   // own copy: the stream can close
+            if (src.PropertyIdList.Contains(0x0112))
+            {
+                var flip = src.GetPropertyItem(0x0112)?.Value?[0] switch
+                {
+                    2 => RotateFlipType.RotateNoneFlipX, 3 => RotateFlipType.Rotate180FlipNone, 4 => RotateFlipType.Rotate180FlipX,
+                    5 => RotateFlipType.Rotate90FlipX, 6 => RotateFlipType.Rotate90FlipNone, 7 => RotateFlipType.Rotate270FlipX,
+                    8 => RotateFlipType.Rotate270FlipNone, _ => RotateFlipType.RotateNoneFlipNone,
+                };
+                bmp.RotateFlip(flip);
+            }
+            return bmp;
+        }
+        catch (Exception) when (File.Exists(path))
+        {
+            var frame = System.Windows.Media.Imaging.BitmapFrame.Create(new Uri(path), System.Windows.Media.Imaging.BitmapCreateOptions.IgnoreColorProfile, System.Windows.Media.Imaging.BitmapCacheOption.OnLoad);
+            var conv = new System.Windows.Media.Imaging.FormatConvertedBitmap(frame, System.Windows.Media.PixelFormats.Bgra32, null, 0);
+            var bmp = new Bitmap(conv.PixelWidth, conv.PixelHeight, PixelFormat.Format32bppArgb);
+            var data = bmp.LockBits(new Rectangle(0, 0, bmp.Width, bmp.Height), ImageLockMode.WriteOnly, PixelFormat.Format32bppArgb);
+            try { conv.CopyPixels(System.Windows.Int32Rect.Empty, data.Scan0, data.Stride * data.Height, data.Stride); }
+            finally { bmp.UnlockBits(data); }
+            return bmp;
+        }
+    }
+
+    // ------------------------------------------------------------------ before / after
+
+    private static void SaveBefore(AppSettings settings, string[] desktops)
+    {
+        var s = settings.Tools.Wallpaper;
+        // Copies, since the originals can be deleted or moved meanwhile (or already are: Windows keeps
+        // showing its own converted copy, TranscodedWallpaper, after the picture is gone).
+        string dir = Path.Combine(Folder, "before");
+        Directory.CreateDirectory(dir);
+        var copies = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        string Keep(string path)
+        {
+            string source = File.Exists(path) ? path
+                : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), @"Microsoft\Windows\Themes\TranscodedWallpaper");
+            if (!File.Exists(source)) return path;
+            if (copies.TryGetValue(source, out var done)) return done;
+            string ext = File.Exists(path) ? Path.GetExtension(path) : ".jpg";
+            string copy = Path.Combine(dir, $"{DateTime.Now:yyyyMMdd-HHmmss}-{copies.Count + 1}{ext}");
+            try { File.Copy(source, copy, false); } catch { return path; }
+            return copies[source] = copy;
+        }
+        s.Before = desktops.ToDictionary(d => d, d =>
+        {
+            string now = VirtualDesktops.DesktopWallpaper(d);
+            if (string.IsNullOrEmpty(now)) return "";
+            // A copy from an earlier time: keep using it. Another drawn image (settings lost): nothing worth keeping.
+            if (now.StartsWith(dir + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)) return now;
+            return now.StartsWith(Folder, StringComparison.OrdinalIgnoreCase) ? "" : Keep(now);
+        });
+        try
+        {
+            var dw = (IDesktopWallpaper)new DesktopWallpaperClass();
+            s.BeforePosition = dw.GetPosition();
+            Marshal.ReleaseComObject(dw);
+        }
+        catch { s.BeforePosition = -1; }
+        settings.Save();
+    }
+
+    /// <summary>Switched off: each desktop gets its old picture back, and Windows its old position.</summary>
+    private static void Restore(AppSettings settings)
+    {
+        var s = settings.Tools.Wallpaper;
+        var (count, current) = VirtualDesktops.State();
+        if (!VirtualDesktops.DllAgrees(count, current)) return;   // try again next time
+        try
+        {
+            if (s.BeforePosition >= 0)
+            {
+                var dw = (IDesktopWallpaper)new DesktopWallpaperClass();
+                dw.SetPosition(s.BeforePosition);
+                Marshal.ReleaseComObject(dw);
+            }
+            string[] ids = VirtualDesktops.DesktopIds();
+            for (int i = 0; i < ids.Length; i++)
+                if (s.Before!.TryGetValue(ids[i], out var old) && !string.IsNullOrEmpty(old) && File.Exists(old)
+                    && !string.Equals(VirtualDesktops.DesktopWallpaper(ids[i]), old, StringComparison.OrdinalIgnoreCase))
+                    VirtualDesktops.SetDesktopWallpaper(i, old);
+        }
+        catch (Exception ex) { App.Log("wallpapers: restore: " + ex.Message); return; }
+        if (s.CreatedJpegQuality)
+            try { using var k = Registry.CurrentUser.OpenSubKey(@"Control Panel\Desktop", true); k?.DeleteValue("JPEGImportQuality", false); } catch { }
+        s.Before = null;
+        s.BeforePosition = -1;
+        s.CreatedJpegQuality = false;
+        settings.Save();
+        CleanUp();
+        App.Log("wallpapers: previous wallpapers put back");
+    }
+
+    /// <summary>Windows re-encodes wallpapers at JPEG quality 85 unless told otherwise.</summary>
+    private static void EnsureJpegQuality(AppSettings settings)
+    {
+        try
+        {
+            using var k = Registry.CurrentUser.OpenSubKey(@"Control Panel\Desktop", true);
+            if (k is null || k.GetValue("JPEGImportQuality") is not null) return;
+            k.SetValue("JPEGImportQuality", 100, RegistryValueKind.DWord);
+            settings.Tools.Wallpaper.CreatedJpegQuality = true;
+            settings.Save();
+        }
+        catch { }
+    }
+
+    /// <summary>Deletes drawn images no desktop uses any more.</summary>
+    private static void CleanUp()
+    {
+        try
+        {
+            if (!Directory.Exists(Folder)) return;
+            var used = new HashSet<string>(VirtualDesktops.DesktopIds().Select(VirtualDesktops.DesktopWallpaper), StringComparer.OrdinalIgnoreCase);
+            foreach (var f in Directory.EnumerateFiles(Folder))
+                if (!used.Contains(f) && File.GetLastWriteTimeUtc(f) < DateTime.UtcNow.AddMinutes(-1))
+                    try { File.Delete(f); } catch { }
+        }
+        catch { }
+    }
+}

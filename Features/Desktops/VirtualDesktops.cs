@@ -94,4 +94,32 @@ internal static class VirtualDesktops
     [DllImport(Dll)] public static extern int PinWindow(IntPtr hwnd);
     [DllImport(Dll)] public static extern int UnPinWindow(IntPtr hwnd);
     [DllImport(Dll)] public static extern int IsPinnedWindow(IntPtr hwnd);
+    /// <summary>aestoys' build only (see ThirdParty\VirtualDesktopAccessor\README.txt).</summary>
+    [DllImport(Dll)] public static extern int SetDesktopWallpaper(int number, [MarshalAs(UnmanagedType.LPUTF8Str)] string path);
+
+    /// <summary>Desktop IDs ("{...}", upper case) in order, from the registry; empty when unknown.</summary>
+    public static string[] DesktopIds()
+    {
+        try
+        {
+            using var key = Registry.CurrentUser.OpenSubKey(RegPath);
+            if (key?.GetValue("VirtualDesktopIDs") is not byte[] ids) return Array.Empty<string>();
+            var list = new string[ids.Length / 16];
+            for (int i = 0; i < list.Length; i++) list[i] = new Guid(ids.AsSpan(i * 16, 16)).ToString("B").ToUpperInvariant();
+            return list;
+        }
+        catch { return Array.Empty<string>(); }
+    }
+
+    /// <summary>A desktop's own name, or empty.</summary>
+    public static string DesktopName(string id) => DesktopValue(id, "Name");
+
+    /// <summary>A desktop's wallpaper as Windows has it (the registry; the DLL's getter returns nothing).</summary>
+    public static string DesktopWallpaper(string id) => DesktopValue(id, "Wallpaper");
+
+    private static string DesktopValue(string id, string name)
+    {
+        try { using var k = Registry.CurrentUser.OpenSubKey($@"{RegPath}\Desktops\{id}"); return k?.GetValue(name) as string ?? ""; }
+        catch { return ""; }
+    }
 }

@@ -199,6 +199,36 @@ public sealed class EyeRestSettings
 }
 
 /// <summary>File Converter (Features.Tools.FileConverterTool): right-click > Convert, bundled in fileconverter\.</summary>
+public enum WallpaperFit { Fill, Fit, Stretch, Center, Tile }
+
+/// <summary>One picture: which monitor, which virtual desktop (or all), how it's sized.</summary>
+public sealed class WallpaperRule
+{
+    /// <summary>The monitor's device path (IDesktopWallpaper's monitor ID).</summary>
+    public string Monitor { get; set; } = "";
+    /// <summary>Name shown for the monitor, kept for when it isn't connected.</summary>
+    public string MonitorName { get; set; } = "";
+    /// <summary>A virtual desktop's ID ("{...}"), or empty for every desktop without its own picture.</summary>
+    public string Desktop { get; set; } = "";
+    public string Image { get; set; } = "";
+    public WallpaperFit Fit { get; set; } = WallpaperFit.Fill;
+}
+
+/// <summary>Per-monitor, per-desktop wallpapers (Features.Tools.Wallpapers).</summary>
+public sealed class WallpaperSettings
+{
+    public bool Enabled { get; set; } = false;
+    public List<WallpaperRule> Rules { get; set; } = new();
+    /// <summary>Colour around pictures that don't fill their monitor (#RRGGBB).</summary>
+    public string Background { get; set; } = "#000000";
+    /// <summary>Each desktop's wallpaper before aestoys took over, put back when switched off.</summary>
+    public Dictionary<string, string>? Before { get; set; }
+    /// <summary>Windows' picture position (DESKTOP_WALLPAPER_POSITION) before, or -1.</summary>
+    public int BeforePosition { get; set; } = -1;
+    /// <summary>aestoys created JPEGImportQuality (so it removes it again).</summary>
+    public bool CreatedJpegQuality { get; set; }
+}
+
 public sealed class FileConverterSettings
 {
     public bool Enabled { get; set; } = false;
@@ -254,6 +284,7 @@ public sealed class ToolsSettings
     public CompactExplorerSettings CompactExplorer { get; set; } = new();
     public ContextMenuSettings ContextMenu { get; set; } = new();
     public FileConverterSettings FileConverter { get; set; } = new();
+    public WallpaperSettings Wallpaper { get; set; } = new();
 }
 
 /// <summary>File Explorer's right-click menu through Nilesoft Shell (Features.Tools.NilesoftShell).

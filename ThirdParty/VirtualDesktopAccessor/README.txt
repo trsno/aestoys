@@ -6,7 +6,7 @@ License: MIT, Copyright (c) Jari Pennanen
 
 Built from source: branch "rust" at ceb648849dcc5760a7f4ed223308ffe3de0b51c6 (2026-10-11),
 with aestoys.patch (next to this file) applied. SHA-256:
-9C57C1C30356A7E25354FFBA815ABB631BB5E690B3A56A6EC89BCBDE5C2E8AAB
+7EB84DE06E466EC72BDB176FC6A51A11F7D253CF05965630D24274E4D33D06D8
 
 Why not the released DLL: the last release (2024-12-16) misses upstream fixes made since,
 among them #110 (cached COM objects released during process shutdown, after the system DLLs
@@ -18,6 +18,9 @@ aestoys.patch:
   (an event arriving meanwhile deadlocked the caller), and ignores errors instead of panicking.
 - Poisoned locks no longer panic: a panic in an exported function aborts the host process.
 - Release profile: stripped, LTO, one codegen unit (1.75 MB -> 400 KB).
+- New exports SetDesktopWallpaper / GetDesktopWallpaper (UTF-8 paths) for aestoys' per-monitor
+  wallpapers. On build 26320 the setter works (it writes Desktops\{id}\Wallpaper); the getter
+  returns an empty path, so aestoys reads that registry value instead.
 Open pull requests reviewed and left out: #113 (changes how GoToDesktopNumber moves focus;
 aestoys handles focus itself), #120 (test scripts only), #93/#84/#88/#54 and the master-branch
 ones (old builds or the old C++ code).

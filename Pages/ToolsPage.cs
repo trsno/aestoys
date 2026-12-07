@@ -246,6 +246,13 @@ public sealed class ToolsPage : Page
                 body.Children.Add(ffRow);
                 body.Children.Add(Note("Presets and settings are kept in %LOCALAPPDATA%\\FileConverter, also while this is off. The menu is registered for your account only, so it needs no administrator rights. ffmpeg is gyan.dev's release \"essentials\" build, downloaded from its GitHub mirror and checked against its SHA-256; aestoys looks for a newer one once a week."));
             });
+        Tool(SymbolRegular.ImageMultiple24, "Wallpapers", "A picture for each monitor and each virtual desktop, each sized its own way",
+            () => T.Wallpaper.Enabled, v => T.Wallpaper.Enabled = v, body =>
+            {
+                body.Children.Add(WallpaperEditor());
+                body.Children.Add(Text("Colour around pictures that don't fill the screen", 100, () => T.Wallpaper.Background, v => T.Wallpaper.Background = v));
+                body.Children.Add(Note("aestoys draws one image per virtual desktop that covers all monitors, and gives it to that desktop with Windows' \"Span\" position, so switching desktops needs nothing from aestoys and costs nothing. Images are drawn again only when a picture, its sizing or the monitor layout changes; they're kept in %LOCALAPPDATA%\\aestoys\\wallpaper. A picture for one desktop wins over \"Every desktop\"; monitors without a picture are left in the colour above. Switching this off puts each desktop's previous wallpaper back."));
+            });
         Tool(SymbolRegular.Eye24, "Eye rest reminders", $"Every {T.EyeRest.IntervalMinutes} minutes, a reminder to look away from the screen for 20 seconds (also in the tray menu)",
             () => T.EyeRest.Enabled, v => T.EyeRest.Enabled = v, body =>
             {
@@ -421,6 +428,125 @@ public sealed class ToolsPage : Page
         var t = new System.Windows.Controls.TextBox { Width = width, Text = get(), VerticalAlignment = VerticalAlignment.Center };
         t.TextChanged += (_, _) => { if (t.Text != get()) ChangedSoon(() => set(t.Text), 800); };
         return Row(label, t);
+    }
+
+    // ------------------------------------------------------------------ wallpapers
+
+    private static readonly string[] FitNames = { "Fill", "Fit", "Stretch", "Center", "Tile" };
+
+    /// <summary>One block per monitor (connected ones, then ones that only have saved pictures), each
+    /// with its pictures: which desktop, which file, how it's sized.</summary>
+    private UIElement WallpaperEditor()
+    {
+        var outer = new StackPanel();
+        void Rebuild()
+        {
+            outer.Children.Clear();
+            var monitors = Features.Tools.Wallpapers.Monitors();
+            var ids = Features.Desktops.VirtualDesktops.DesktopIds();
+            var blocks = monitors.Select(m => (m.Id, Title: $"{m.Name}  ·  {m.Bounds.Width} × {m.Bounds.Height}", Connected: true)).ToList();
+            foreach (var r in T.Wallpaper.Rules)
+                if (!blocks.Any(b => string.Equals(b.Id, r.Monitor, StringComparison.OrdinalIgnoreCase)))
+                    blocks.Add((r.Monitor, $"{(string.IsNullOrEmpty(r.MonitorName) ? "Monitor" : r.MonitorName)}  ·  not connected", false));
+            if (blocks.Count == 0) { outer.Children.Add(Note("No monitors found.")); return; }
+            foreach (var (id, title, connected) in blocks)
+            {
+                var h = new TextBlock { Text = title, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 12, 0, 4) };
+                h.SetResourceReference(TextBlock.ForegroundProperty, connected ? "TextFillColorPrimaryBrush" : "TextFillColorSecondaryBrush");
+                outer.Children.Add(h);
+                string name = monitors.FirstOrDefault(m => m.Id == id)?.Name ?? "";
+                foreach (var rule in T.Wallpaper.Rules.Where(r => string.Equals(r.Monitor, id, StringComparison.OrdinalIgnoreCase)).ToList())
+                    outer.Children.Add(WallpaperRow(rule, ids, Rebuild));
+                var add = new Wpf.Ui.Controls.Button { Content = "Add a picture", Icon = new SymbolIcon(SymbolRegular.Add24), Margin = new Thickness(0, 2, 0, 4) };
+                add.Click += (_, _) =>
+                {
+                    var used = T.Wallpaper.Rules.Where(r => string.Equals(r.Monitor, id, StringComparison.OrdinalIgnoreCase)).Select(r => r.Desktop ?? "").ToHashSet(StringComparer.OrdinalIgnoreCase);
+                    string desktop = !used.Contains("") ? "" : ids.FirstOrDefault(d => !used.Contains(d)) ?? "";
+                    string? file = PickImage(null);
+                    if (file is null) return;
+                    Changed(() => T.Wallpaper.Rules.Add(new WallpaperRule { Monitor = id, MonitorName = name, Desktop = desktop, Image = file }));
+                    Rebuild();
+                };
+                outer.Children.Add(add);
+            }
+        }
+        Rebuild();
+        _sync.Add(Rebuild);
+        // Monitors plugged in or out while the page is open.
+        void OnDisplay(object? s, EventArgs e) => Dispatcher.BeginInvoke(Rebuild);
+        Microsoft.Win32.SystemEvents.DisplaySettingsChanged += OnDisplay;
+        Unloaded += (_, _) => Microsoft.Win32.SystemEvents.DisplaySettingsChanged -= OnDisplay;
+        return outer;
+    }
+
+    private UIElement WallpaperRow(WallpaperRule rule, string[] desktopIds, Action rebuild)
+    {
+        // Desktop: "Every desktop", then each desktop by number (and name), plus a removed one still saved.
+        var desktops = new List<(string Id, string Label)> { ("", "Every desktop") };
+        for (int i = 0; i < desktopIds.Length; i++)
+        {
+            string n = Features.Desktops.VirtualDesktops.DesktopName(desktopIds[i]);
+            desktops.Add((desktopIds[i], string.IsNullOrWhiteSpace(n) ? $"Desktop {i + 1}" : $"Desktop {i + 1}: {n}"));
+        }
+        if (!desktops.Any(d => string.Equals(d.Id, rule.Desktop ?? "", StringComparison.OrdinalIgnoreCase)))
+            desktops.Add((rule.Desktop!, "A removed desktop"));
+        var desk = Pick(desktops.Select(d => d.Label).ToList(),
+            () => desktops.FindIndex(d => string.Equals(d.Id, rule.Desktop ?? "", StringComparison.OrdinalIgnoreCase)),
+            i => rule.Desktop = desktops[i].Id);
+        desk.Width = 170;
+        var fit = Pick(FitNames, () => (int)rule.Fit, i => rule.Fit = (WallpaperFit)i);
+        fit.Width = 110;
+
+        var thumb = new System.Windows.Controls.Image { Width = 64, Height = 36, Stretch = Stretch.UniformToFill, Margin = new Thickness(0, 0, 8, 0), VerticalAlignment = VerticalAlignment.Center };
+        var label = new TextBlock { TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 6, 0) };
+        void Show()
+        {
+            label.Text = System.IO.Path.GetFileName(rule.Image);
+            label.ToolTip = rule.Image;
+            bool ok = System.IO.File.Exists(rule.Image);
+            label.SetResourceReference(TextBlock.ForegroundProperty, ok ? "TextFillColorPrimaryBrush" : "SystemFillColorCriticalBrush");
+            if (!ok) { label.Text += " (missing)"; thumb.Source = null; return; }
+            try
+            {
+                var bi = new System.Windows.Media.Imaging.BitmapImage();
+                bi.BeginInit();
+                bi.UriSource = new Uri(rule.Image);
+                bi.DecodePixelWidth = 128;   // a thumbnail, not the whole picture in memory
+                bi.CacheOption = System.Windows.Media.Imaging.BitmapCacheOption.OnLoad;
+                bi.CreateOptions = System.Windows.Media.Imaging.BitmapCreateOptions.IgnoreColorProfile;
+                bi.EndInit();
+                bi.Freeze();
+                thumb.Source = bi;
+            }
+            catch { thumb.Source = null; }
+        }
+        Show();
+        var browse = new Wpf.Ui.Controls.Button { Content = "Change…", VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 6, 0) };
+        browse.Click += (_, _) =>
+        {
+            if (PickImage(rule.Image) is { } f) { Changed(() => rule.Image = f); Show(); }
+        };
+        var del = new Wpf.Ui.Controls.Button { Icon = new SymbolIcon(SymbolRegular.Delete24), ToolTip = "Remove", VerticalAlignment = VerticalAlignment.Center };
+        del.Click += (_, _) => { Changed(() => T.Wallpaper.Rules.Remove(rule)); rebuild(); };
+        desk.VerticalAlignment = fit.VerticalAlignment = VerticalAlignment.Center;
+        var row = Cols((thumb, GridLength.Auto), (label, Star), (browse, GridLength.Auto), (desk, GridLength.Auto), (fit, GridLength.Auto), (del, GridLength.Auto));
+        row.Margin = new Thickness(0, 3, 0, 3);
+        return row;
+    }
+
+    private static string? PickImage(string? current)
+    {
+        var dlg = new Microsoft.Win32.OpenFileDialog
+        {
+            Title = "Choose a picture",
+            Filter = "Pictures|*.jpg;*.jpeg;*.png;*.bmp;*.gif;*.tif;*.tiff;*.webp;*.heic;*.avif;*.jxr|All files|*.*",
+        };
+        if (!string.IsNullOrEmpty(current) && System.IO.File.Exists(current))
+        {
+            dlg.InitialDirectory = System.IO.Path.GetDirectoryName(current);
+            dlg.FileName = System.IO.Path.GetFileName(current);
+        }
+        return dlg.ShowDialog() == true ? dlg.FileName : null;
     }
 
     // ------------------------------------------------------------------ context menu: renames, moves, submenus

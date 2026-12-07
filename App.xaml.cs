@@ -478,6 +478,7 @@ public partial class App : Application
         try { Features.Tools.ExplorerAddons.Apply(Settings); } catch (Exception ex) { Log("explorer add-ons: " + ex.Message); }
         try { Features.Tools.NilesoftShell.Apply(Settings); } catch (Exception ex) { Log("nilesoft: " + ex.Message); }
         try { Features.Tools.FileConverterTool.Apply(Settings); } catch (Exception ex) { Log("file converter: " + ex.Message); }
+        try { Features.Tools.Wallpapers.Apply(Settings); } catch (Exception ex) { Log("wallpapers: " + ex.Message); }
         try
         {
             if (Settings.Tools.CompactExplorer.Enabled) CompactExplorer ??= new Features.Tools.CompactExplorer();
