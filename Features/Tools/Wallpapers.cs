@@ -134,6 +134,35 @@ public static class Wallpapers
     private static DispatcherTimer? _debounce, _watch;
     private static int _generation;
     private static string _desktopsKey = "";
+    /// <summary>Desktop ID → the image aestoys gave it.</summary>
+    private static Dictionary<string, string> _planned = new(StringComparer.OrdinalIgnoreCase);
+    private static (string Desktop, string File, DateTime When) _shown;
+
+    /// <summary>What Windows has on screen now (the documented setting, kept up to date by Windows).</summary>
+    private static string ShownWallpaper()
+    {
+        try { using var k = Registry.CurrentUser.OpenSubKey(@"Control Panel\Desktop"); return k?.GetValue("WallPaper") as string ?? ""; }
+        catch { return ""; }
+    }
+
+    /// <summary>Puts the current desktop's image on screen if Windows shows something else.</summary>
+    private static void ShowCurrent(string[] ids, bool force = false)
+    {
+        var (_, index) = VirtualDesktops.State();
+        if (index < 0 || index >= ids.Length || !_planned.TryGetValue(ids[index], out var file) || !File.Exists(file)) return;
+        if (!force && string.Equals(ShownWallpaper(), file, StringComparison.OrdinalIgnoreCase)) return;
+        // Don't fight anything that keeps changing it back: once per desktop and image every 10 s at most.
+        if (!force && _shown.Desktop == ids[index] && _shown.File == file && DateTime.UtcNow - _shown.When < TimeSpan.FromSeconds(10)) return;
+        _shown = (ids[index], file, DateTime.UtcNow);
+        try
+        {
+            // Changes the current desktop only (checked on 26320), and makes Windows redraw.
+            var dw = (IDesktopWallpaper)new DesktopWallpaperClass();
+            dw.SetWallpaper(null, file);
+            Marshal.ReleaseComObject(dw);
+        }
+        catch (Exception ex) { App.Log("wallpapers: show: " + ex.Message); }
+    }
     private static bool _hooked;
 
     /// <summary>Called whenever settings change (UI thread). Cheap when nothing changed.</summary>
@@ -154,10 +183,16 @@ public static class Wallpapers
         }
         // A desktop added (Windows gives it the default wallpaper) or removed: re-check. Reading two
         // registry values every 2 s costs next to nothing.
-        _watch ??= new DispatcherTimer(TimeSpan.FromSeconds(2), DispatcherPriority.Background, (_, _) =>
+        // Also: Windows stores each desktop's wallpaper but doesn't always redraw it, so after a switch
+        // the current desktop's picture is put on screen with the documented call when needed.
+        // Three registry reads every half second cost next to nothing.
+        _watch ??= new DispatcherTimer(TimeSpan.FromMilliseconds(500), DispatcherPriority.Background, (_, _) =>
         {
-            string key = string.Join(",", VirtualDesktops.DesktopIds());
-            if (key != _desktopsKey && App.Settings.Tools.Wallpaper.Enabled) Schedule(App.Settings, 300);
+            if (!App.Settings.Tools.Wallpaper.Enabled) return;
+            var ids = VirtualDesktops.DesktopIds();
+            string key = string.Join(",", ids);
+            if (key != _desktopsKey) { Schedule(App.Settings, 300); return; }
+            ShowCurrent(ids);
         }, Dispatcher.CurrentDispatcher);
         _watch.Start();
         Schedule(settings, 400);
@@ -251,6 +286,8 @@ public static class Wallpapers
             }
             catch (EntryPointNotFoundException) { App.Log("wallpapers: this VirtualDesktopAccessor.dll can't set wallpapers (an older build)"); return; }
         }
+        _planned = plans.ToDictionary(p => p.DesktopId, p => p.File, StringComparer.OrdinalIgnoreCase);
+        ShowCurrent(desktops, force: changed);
         if (changed) App.Log($"wallpapers: {plans.Count} desktop(s) up to date, {missing.Count} image(s) drawn");
         CleanUp();
     }
@@ -456,6 +493,11 @@ public static class Wallpapers
             }
             // Keep what's needed to try again (the next settings change or start).
             if (failed) { App.Log("wallpapers: restore: a desktop refused its previous wallpaper"); return; }
+            // Put it on screen too (Windows doesn't redraw for the call above).
+            _planned = ids.Select(id => (id, Previous(s, id)?.Image)).Where(x => x.Image is not null)
+                .ToDictionary(x => x.id, x => x.Image!, StringComparer.OrdinalIgnoreCase);
+            ShowCurrent(ids, force: true);
+            _planned = new(StringComparer.OrdinalIgnoreCase);
         }
         catch (Exception ex) { App.Log("wallpapers: restore: " + ex.Message); return; }
         if (s.CreatedJpegQuality)
