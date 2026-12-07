@@ -121,7 +121,7 @@ public static class Wallpapers
                 if (DisplayConfigGetDeviceInfo(ref req) == 0 && !string.IsNullOrEmpty(req.DevicePath))
                     // Laptop panels usually have no name of their own.
                     names[req.DevicePath] = !string.IsNullOrWhiteSpace(req.FriendlyName) ? req.FriendlyName
-                        : req.OutputTechnology == 0x80000000 ? "Built-in display" : "";
+                        : req.OutputTechnology is 0x80000000 or 6 or 11 or 13 ? "Built-in display" : "";   // internal, LVDS, eDP, embedded UDI
             }
         }
         catch { }
@@ -196,6 +196,7 @@ public static class Wallpapers
         var s = settings.Tools.Wallpaper;
         var monitors = Monitors();
         string[] desktops = VirtualDesktops.DesktopIds();
+        _desktopsKey = string.Join(",", desktops);   // set before any early return, or the watch would retry forever
         if (monitors.Count == 0 || desktops.Length == 0) return;
         var (count, current) = VirtualDesktops.State();
         if (!VirtualDesktops.DllAgrees(count, current))
@@ -212,19 +213,15 @@ public static class Wallpapers
         {
             string d = desktops[i];
             var areas = new List<(Rectangle, WallpaperRule?)>();
-            bool any = false;
+            // Monitors without a picture of their own keep the desktop's previous one, sized as before
+            // (Span stretches whatever a desktop has across all monitors, so every desktop needs an image).
+            var previous = Previous(s, d);
             foreach (var m in monitors)
-            {
-                var rule = Pick(s.Rules, m.Id, d) ?? Pick(s.Rules, m.Id, "");
-                if (rule is not null) any = true;
-                areas.Add((m.Bounds, rule));
-            }
-            if (!any) continue;   // no picture for any monitor of this desktop: leave it as it is
+                areas.Add((m.Bounds, Pick(s.Rules, m.Id, d) ?? Pick(s.Rules, m.Id, "") ?? previous));
             plans.Add(new Plan(d, i, canvas, areas, background, Path.Combine(Folder, Hash(canvas, areas, background) + ".jpg")));
         }
-        // No picture for any connected monitor (say, only a docked monitor has one): change nothing,
-        // above all not the position, which would stretch the current wallpaper across all monitors.
-        if (plans.Count == 0) return;
+        // No picture for any connected monitor (say, only a docked monitor has one): change nothing.
+        if (!monitors.Any(m => s.Rules.Any(r => !string.IsNullOrWhiteSpace(r.Image) && string.Equals(r.Monitor, m.Id, StringComparison.OrdinalIgnoreCase)))) return;
 
         // Draw the images that don't exist yet, off the UI thread.
         var missing = plans.Select(p => p).GroupBy(p => p.File).Select(g => g.First()).Where(p => !File.Exists(p.File)).ToList();
@@ -254,9 +251,20 @@ public static class Wallpapers
             }
             catch (EntryPointNotFoundException) { App.Log("wallpapers: this VirtualDesktopAccessor.dll can't set wallpapers (an older build)"); return; }
         }
-        _desktopsKey = string.Join(",", desktops);
         if (changed) App.Log($"wallpapers: {plans.Count} desktop(s) up to date, {missing.Count} image(s) drawn");
         CleanUp();
+    }
+
+    /// <summary>A desktop's wallpaper from before aestoys (a desktop added since gets the first one), as a rule.</summary>
+    private static WallpaperRule? Previous(WallpaperSettings s, string desktop)
+    {
+        if (s.Before is null) return null;
+        if (!s.Before.TryGetValue(desktop, out var image) || string.IsNullOrEmpty(image))
+            image = s.Before.Values.FirstOrDefault(v => !string.IsNullOrEmpty(v));
+        if (string.IsNullOrEmpty(image) || !File.Exists(image)) return null;
+        // DESKTOP_WALLPAPER_POSITION: center, tile, stretch, fit, fill, span.
+        var fit = s.BeforePosition switch { 0 => WallpaperFit.Center, 1 => WallpaperFit.Tile, 2 => WallpaperFit.Stretch, 3 => WallpaperFit.Fit, _ => WallpaperFit.Fill };
+        return new WallpaperRule { Image = image, Fit = fit };
     }
 
     private static WallpaperRule? Pick(List<WallpaperRule> rules, string monitor, string desktop) =>
@@ -437,10 +445,17 @@ public static class Wallpapers
                 Marshal.ReleaseComObject(dw);
             }
             string[] ids = VirtualDesktops.DesktopIds();
+            bool failed = false;
             for (int i = 0; i < ids.Length; i++)
-                if (s.Before!.TryGetValue(ids[i], out var old) && !string.IsNullOrEmpty(old) && File.Exists(old)
-                    && !string.Equals(VirtualDesktops.DesktopWallpaper(ids[i]), old, StringComparison.OrdinalIgnoreCase))
-                    VirtualDesktops.SetDesktopWallpaper(i, old);
+            {
+                // A desktop added since gets the first desktop's old picture.
+                var old = Previous(s, ids[i])?.Image;
+                if (old is not null && !string.Equals(VirtualDesktops.DesktopWallpaper(ids[i]), old, StringComparison.OrdinalIgnoreCase)
+                    && VirtualDesktops.SetDesktopWallpaper(i, old) != 1)
+                    failed = true;
+            }
+            // Keep what's needed to try again (the next settings change or start).
+            if (failed) { App.Log("wallpapers: restore: a desktop refused its previous wallpaper"); return; }
         }
         catch (Exception ex) { App.Log("wallpapers: restore: " + ex.Message); return; }
         if (s.CreatedJpegQuality)
@@ -449,7 +464,7 @@ public static class Wallpapers
         s.BeforePosition = -1;
         s.CreatedJpegQuality = false;
         settings.Save();
-        CleanUp();
+        CleanUp(force: true);   // nothing is being drawn: Stop() ended any run
         App.Log("wallpapers: previous wallpapers put back");
     }
 
@@ -468,14 +483,14 @@ public static class Wallpapers
     }
 
     /// <summary>Deletes drawn images no desktop uses any more.</summary>
-    private static void CleanUp()
+    private static void CleanUp(bool force = false)
     {
         try
         {
             if (!Directory.Exists(Folder)) return;
             var used = new HashSet<string>(VirtualDesktops.DesktopIds().Select(VirtualDesktops.DesktopWallpaper), StringComparer.OrdinalIgnoreCase);
             foreach (var f in Directory.EnumerateFiles(Folder))
-                if (!used.Contains(f) && File.GetLastWriteTimeUtc(f) < DateTime.UtcNow.AddMinutes(-1))
+                if (!used.Contains(f) && (force || File.GetLastWriteTimeUtc(f) < DateTime.UtcNow.AddMinutes(-1)))
                     try { File.Delete(f); } catch { }
         }
         catch { }
