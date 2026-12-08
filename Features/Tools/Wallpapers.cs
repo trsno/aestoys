@@ -291,8 +291,9 @@ public static class Wallpapers
                 areas.Add((m.Bounds, Pick(s.Rules, m.Id, d) ?? Pick(s.Rules, m.Id, "") ?? previous));
             plans.Add(new Plan(d, i, canvas, areas, background, Path.Combine(Folder, Hash(canvas, areas, background) + ".jpg")));
         }
-        // No picture for any connected monitor (say, only a docked monitor has one): change nothing.
-        if (!monitors.Any(m => s.Rules.Any(r => !string.IsNullOrWhiteSpace(r.Image) && string.Equals(r.Monitor, m.Id, StringComparison.OrdinalIgnoreCase)))) return;
+        // Even with no picture for any connected monitor (say, only a docked one had one), the images
+        // are drawn again for the monitors there are: the previous picture or the colour on each,
+        // rather than the old layout's image cropped by Span.
 
         // Draw the images that don't exist yet, off the UI thread.
         var missing = plans.Select(p => p).GroupBy(p => p.File).Select(g => g.First()).Where(p => !File.Exists(p.File)).ToList();
@@ -328,7 +329,8 @@ public static class Wallpapers
         _planned = plans.ToDictionary(p => p.DesktopId, p => p.File, StringComparer.OrdinalIgnoreCase);
         // In solid colour or slideshow mode the pictures above are stored but not shown; the documented
         // call switches Windows to picture mode (for every desktop).
-        ShowCurrent(desktops, force: BackgroundType() != 0);
+        // In picture mode Windows redraws for the per-desktop call itself (the watch covers the rest).
+        if (BackgroundType() != 0) ShowCurrent(desktops, force: true);
         if (changed || missing.Count > 0) App.Log($"wallpapers: {plans.Count} desktop(s) up to date, {missing.Count} image(s) drawn{_drawInfo}");
         CleanUp();
     }
