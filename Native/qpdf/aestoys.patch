@@ -1,118 +1,7 @@
-From 2f5af36c8c47c3829f446c33df43027a64eb8686 Mon Sep 17 00:00:00 2001
-From: Yucheng Du <256645790+yucheng-du@users.noreply.github.com>
-Date: Wed, 2 Dec 2026 03:03:33 -0800
-Subject: [PATCH 1/9] Keep the JSON parser at its next buffer after an inline
- stream read
-
-(cherry picked from commit 4d207ef5353c684e73a3fe78819832871b8b2955)
----
- libqpdf/JSON.cc                           |  9 ++++++-
- qpdf/qtest/qpdf-json.test                 |  9 +++++++
- qpdf/qtest/qpdf/update-inline-objstm.json | 33 +++++++++++++++++++++++
- 3 files changed, 50 insertions(+), 1 deletion(-)
- create mode 100644 qpdf/qtest/qpdf/update-inline-objstm.json
-
-diff --git a/libqpdf/JSON.cc b/libqpdf/JSON.cc
-index aba5be7e..32be6390 100644
---- a/libqpdf/JSON.cc
-+++ b/libqpdf/JSON.cc
-@@ -576,7 +576,8 @@ namespace
-         JSONParser(InputSource& is, JSON::Reactor* reactor) :
-             is(is),
-             reactor(reactor),
--            p(buf)
-+            p(buf),
-+            input_start(reactor ? is.tell() : 0)
-         {
-         }
- 
-@@ -651,6 +652,7 @@ namespace
-         char buf[16384];
-         size_t bytes{0};
-         char const* p;
-+        qpdf_offset_t input_start;
-         qpdf_offset_t u_count{0};
-         unsigned long u_value{0};
-         qpdf_offset_t offset{0};
-@@ -814,6 +816,11 @@ JSONParser::getToken()
-     while (true) {
-         if (p == (buf + bytes)) {
-             p = buf;
-+            // A reactor can read an earlier inline stream from this same input while processing a
-+            // token. Resume at the end of our buffer, including when this read checks for EOF.
-+            if (reactor && bytes && is.tell() != input_start + offset) {
-+                is.seek(input_start + offset, SEEK_SET);
-+            }
-             bytes = is.read(buf, sizeof(buf));
-             if (bytes == 0) {
-                 done = true;
-diff --git a/qpdf/qtest/qpdf-json.test b/qpdf/qtest/qpdf-json.test
-index 5dfcecfd..1ed91db0 100644
---- a/qpdf/qtest/qpdf-json.test
-+++ b/qpdf/qtest/qpdf-json.test
-@@ -220,6 +220,15 @@ $td->runtest("check update in unresolved object stream",
-              {$td->FILE => "a.pdf"},
-              {$td->FILE => "update-in-unresolved-objstm-updated.pdf"});
- 
-+# Updating object 7 installs a data provider that reads from the JSON input. The reference to
-+# object 5 then loads that object stream before the JSON parser has finished.
-+$n_tests += 1;
-+$td->runtest("read an inline object stream while applying a JSON update",
-+             {$td->COMMAND => "qpdf update-in-unresolved-objstm.pdf" .
-+                  " --update-from-json=update-inline-objstm.json --show-object=5"},
-+             {$td->STRING => "<< /Font << /F1 6 0 R >> >>\n", $td->EXIT_STATUS => 0},
-+             $td->NORMALIZE_NEWLINES);
-+
- # Exercise object description
- $n_tests += 2;
- $td->runtest("json-input object description",
-diff --git a/qpdf/qtest/qpdf/update-inline-objstm.json b/qpdf/qtest/qpdf/update-inline-objstm.json
-new file mode 100644
-index 00000000..e387b1f5
---- /dev/null
-+++ b/qpdf/qtest/qpdf/update-inline-objstm.json
-@@ -0,0 +1,33 @@
-+{
-+  "qpdf": [
-+    {
-+      "jsonversion": 2
-+    },
-+    {
-+      "obj:7 0 R": {
-+        "stream": {
-+          "data": "NSAwIDYgMjggPDwgL0ZvbnQgPDwgL0YxIDYgMCBSID4+ID4+Cjw8IC9UeXBlIC9Gb250IC9TdWJ0eXBlIC9UeXBlMSAvQmFzZUZvbnQgL0hlbHZldGljYSA+Pgo=",
-+          "dict": {
-+            "/First": 9,
-+            "/N": 2,
-+            "/Type": "/ObjStm"
-+          }
-+        }
-+      },
-+      "obj:3 0 R": {
-+        "value": {
-+          "/Contents": "4 0 R",
-+          "/MediaBox": [
-+            0,
-+            0,
-+            200,
-+            100
-+          ],
-+          "/Parent": "2 0 R",
-+          "/Resources": "5 0 R",
-+          "/Type": "/Page"
-+        }
-+      }
-+    }
-+  ]
-+}
--- 
-2.56.0.windows.4
-
-
-From 67b910277643b9b88f3e5debcddc04c85fa91f10 Mon Sep 17 00:00:00 2001
+From ab7d8b3c2ba0acbb11835b11280d153fa7986f94 Mon Sep 17 00:00:00 2001
 From: Yucheng Du <256645790+yucheng-du@users.noreply.github.com>
 Date: Wed, 2 Dec 2026 02:30:33 -0800
-Subject: [PATCH 2/9] Keep a shared form field together when copying pages
+Subject: [PATCH 1/8] Keep a shared form field together when copying pages
 
 (cherry picked from commit df7bdc82fe2c900e5b5cb56b52444082c34e0789)
 ---
@@ -385,10 +274,10 @@ HcmV?d00001
 2.56.0.windows.4
 
 
-From 042fdc2d59537d1336ac38a4fb2773007e2b22ef Mon Sep 17 00:00:00 2001
+From 1e16141f847f1f1357c2820a90f208a4fa27a30f Mon Sep 17 00:00:00 2001
 From: Don Yin <Don_Yin@outlook.com>
 Date: Sun, 25 Oct 2026 01:06:00 +0000
-Subject: [PATCH 3/9] I fixed password detection after trailing-data recovery
+Subject: [PATCH 2/8] I fixed password detection after trailing-data recovery
 
 I removed duplicate encryption initialization from xref recovery so invalid-password errors reached the caller. I added a regression using the existing encrypted fixture with trailing padding.
 
@@ -461,10 +350,10 @@ index ac061b7a..61046651 100644
 2.56.0.windows.4
 
 
-From d818f38ca1ae3fc1ab7ea790861e2ec1b02c2f9a Mon Sep 17 00:00:00 2001
+From e75e684b2e16a20793d243a010b1d2d515a1f183 Mon Sep 17 00:00:00 2001
 From: MarkLee131 <kaixuan.li@ntu.edu.sg>
 Date: Thu, 23 Apr 2026 20:31:21 +0800
-Subject: [PATCH 4/9] Skip out-of-range object ids in Objects::compressible
+Subject: [PATCH 3/8] Skip out-of-range object ids in Objects::compressible
 
 compressible() caches max_obj = qpdf.getObjectCount() and bounds-checks
 every object id during the graph walk. Any id outside that range
@@ -504,10 +393,10 @@ index c4e459ac..249daf1f 100644
 2.56.0.windows.4
 
 
-From 95afbadf603792ff58bc17a70ae8b0a9746995a8 Mon Sep 17 00:00:00 2001
+From b36b6780c40c4aea2ba9486cae7971fbe557123a Mon Sep 17 00:00:00 2001
 From: MarkLee131 <kaixuan.li@ntu.edu.sg>
 Date: Thu, 23 Apr 2026 20:30:40 +0800
-Subject: [PATCH 5/9] Clear Copier scratch state on unwind in copyForeignObject
+Subject: [PATCH 4/8] Clear Copier scratch state on unwind in copyForeignObject
 
 Copier::copied asserts visiting is empty on entry and relies on
 reserve_objects to leave it empty on normal exit. If any inner step
@@ -565,10 +454,10 @@ index 3e5c279c..29960b8b 100644
 2.56.0.windows.4
 
 
-From be76317a8e4b5d70bf0838528c092dd3639d8315 Mon Sep 17 00:00:00 2001
+From d67bba56852328edd853a4bc61d4ad680127e7a7 Mon Sep 17 00:00:00 2001
 From: trsno <17230640+trsno@users.noreply.github.com>
 Date: Thu, 3 Dec 2026 00:42:08 +0700
-Subject: [PATCH 6/9] Allow sparse object numbers in small files (#1804)
+Subject: [PATCH 5/8] Allow sparse object numbers in small files (#1804)
 
 The object id cap of file_size / 3 rejects valid files whose xref uses
 subsections or /Index with high object numbers. Keep the cap but never
@@ -605,10 +494,10 @@ index 249daf1f..1ac8caf0 100644
 2.56.0.windows.4
 
 
-From cd4b9ed4e79b7bb74b1a1edabbd0a4bf3afe3a91 Mon Sep 17 00:00:00 2001
+From ba7bc2047e51471e7edd4fa1a439d060d75a19d1 Mon Sep 17 00:00:00 2001
 From: trsno <17230640+trsno@users.noreply.github.com>
 Date: Thu, 3 Dec 2026 00:42:13 +0700
-Subject: [PATCH 7/9] Use the catalog when the trailer and xref disagree on its
+Subject: [PATCH 6/8] Use the catalog when the trailer and xref disagree on its
  generation (#1782)
 
 If the xref lists the /Root object number with exactly one other
@@ -710,10 +599,10 @@ index 73a09ca2..e0be1071 100644
 2.56.0.windows.4
 
 
-From a7943149e8cbcec4a9fb0bf8b2c28120d37bff89 Mon Sep 17 00:00:00 2001
+From 8c8977b47a1f2099f9c4e80dfb4614c0285d990a Mon Sep 17 00:00:00 2001
 From: trsno <17230640+trsno@users.noreply.github.com>
 Date: Thu, 3 Dec 2026 02:50:20 +0700
-Subject: [PATCH 8/9] Scope the sparse object id allowance to ids an xref
+Subject: [PATCH 7/8] Scope the sparse object id allowance to ids an xref
  section lists (#1804)
 
 Keep the file_size / 3 cap for everything else, so damaged files still
@@ -875,10 +764,10 @@ index e0be1071..6b6299a2 100644
 2.56.0.windows.4
 
 
-From b2c5bedcba7e2ff969f647518943fab337260029 Mon Sep 17 00:00:00 2001
+From a1ee46b23aa535f4ee6538cd6f99753efd76b476 Mon Sep 17 00:00:00 2001
 From: trsno <17230640+trsno@users.noreply.github.com>
 Date: Thu, 3 Dec 2026 02:50:22 +0700
-Subject: [PATCH 9/9] Skip the /Root generation fix when there is no trailer
+Subject: [PATCH 8/8] Skip the /Root generation fix when there is no trailer
  dictionary
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
