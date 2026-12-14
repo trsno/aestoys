@@ -55,7 +55,7 @@
                             <TextBlock Text="Show the windows as tilted 3D previews instead of a grid of icons" FontSize="12"
                                        Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
                         </StackPanel>
-                        <ui:ToggleSwitch x:Name="CoverflowToggle" Grid.Column="1" Margin="0,0,16,0"
+                        <ui:ToggleSwitch x:Name="CoverflowToggle" AutomationProperties.Name="Coverflow" Grid.Column="1" Margin="0,0,16,0"
                                          Checked="OnCoverflowToggled" Unchecked="OnCoverflowToggled" />
                     </Grid>
                 </ui:CardExpander.Header>

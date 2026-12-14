@@ -152,6 +152,7 @@ public partial class AltTabPage : Page
             text.Children.Add(d);
         }
         g.Children.Add(text);
+        A11y.NameInputs(control, label);
         Grid.SetColumn(control, 1);
         control.VerticalAlignment = VerticalAlignment.Center;
         g.Children.Add(control);

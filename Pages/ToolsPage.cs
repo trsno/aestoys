@@ -341,6 +341,7 @@ public sealed class ToolsPage : Page
         text.Children.Add(d);
         header.Children.Add(text);
         var toggle = new ToggleSwitch { IsChecked = get(), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, fill is null ? 30 : 12, 0) };   // rows without an arrow keep their switch in line
+        System.Windows.Automation.AutomationProperties.SetName(toggle, "Enable " + name);
         toggle.Checked += (_, _) => Changed(() => set(true));
         toggle.Unchecked += (_, _) => Changed(() => set(false));
         _sync.Add(() => toggle.IsChecked = get());
@@ -387,6 +388,7 @@ public sealed class ToolsPage : Page
         var t = new TextBlock { Text = label, VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap };
         t.SetResourceReference(TextBlock.ForegroundProperty, "TextFillColorPrimaryBrush");
         g.Children.Add(t);
+        A11y.NameInputs(control, label);
         Grid.SetColumn(control, 1);
         g.Children.Add(control);
         return g;

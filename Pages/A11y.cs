@@ -1,0 +1,65 @@
+using System.Linq;
+using System.Windows;
+using System.Windows.Automation;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+
+namespace Aestoys.Pages;
+
+/// <summary>
+/// Names for controls that show their label beside them rather than in them (switches, sliders,
+/// combo boxes, icon buttons): Narrator and UI Automation read the name, not the TextBlock next to it.
+/// </summary>
+internal static class A11y
+{
+    /// <summary>Sets the name unless one is already set.</summary>
+    public static void Name(FrameworkElement e, string name)
+    {
+        if (string.IsNullOrEmpty(AutomationProperties.GetName(e)))
+            AutomationProperties.SetName(e, name);
+    }
+
+    /// <summary>Names the input controls in a row's control part (it may be a panel holding a slider
+    /// and its value) after the row's label.</summary>
+    public static void NameInputs(object? control, string label)
+    {
+        switch (control)
+        {
+            case ToggleButton or RangeBase or Selector or TextBox or PasswordBox:
+                Name((FrameworkElement)control, label);
+                break;
+            case Panel p:
+                foreach (var c in p.Children) NameInputs(c, label);
+                break;
+            case Decorator d:
+                NameInputs(d.Child, label);
+                break;
+        }
+    }
+
+    /// <summary>A header's text: itself if it's a string, else its first non-empty TextBlock.</summary>
+    public static string? HeaderText(object? header) => header switch
+    {
+        string s => s,
+        TextBlock t when !string.IsNullOrWhiteSpace(t.Text) => t.Text,
+        Panel p => p.Children.Cast<object>().Select(HeaderText).FirstOrDefault(x => x is not null),
+        Decorator d => HeaderText(d.Child),
+        ContentControl c => HeaderText(c.Content),
+        _ => null,
+    };
+
+    /// <summary>Once at startup: names the parts of WPF-UI's templates that have no text, and the
+    /// control in each card after the card's header.</summary>
+    public static void Register()
+    {
+        EventManager.RegisterClassHandler(typeof(Wpf.Ui.Controls.CardExpander), FrameworkElement.LoadedEvent, new RoutedEventHandler((o, _) =>
+        {
+            if (o is Wpf.Ui.Controls.CardExpander x && x.Template?.FindName("ExpanderToggleButton", x) is FrameworkElement t && HeaderText(x.Header) is { } h)
+                Name(t, h + " settings");
+        }));
+        EventManager.RegisterClassHandler(typeof(Wpf.Ui.Controls.CardControl), FrameworkElement.LoadedEvent, new RoutedEventHandler((o, _) =>
+        {
+            if (o is Wpf.Ui.Controls.CardControl c && HeaderText(c.Header) is { } h) NameInputs(c.Content, h);
+        }));
+    }
+}

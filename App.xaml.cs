@@ -237,8 +237,13 @@ public partial class App : Application
         {
             if (o is not Wpf.Ui.Controls.TitleBar bar || bar.Template is null) return;
             foreach (var name in new[] { "PART_HelpButton", "PART_MinimizeButton", "PART_MaximizeButton", "PART_CloseButton" })
-                if (bar.Template.FindName(name, bar) is FrameworkElement b) b.Height = bar.ActualHeight > 0 ? bar.ActualHeight : 48;
+                if (bar.Template.FindName(name, bar) is FrameworkElement b)
+                {
+                    b.Height = bar.ActualHeight > 0 ? bar.ActualHeight : 48;
+                    Pages.A11y.Name(b, name[5..^6]);   // icon-only: screen readers and UI Automation need a name
+                }
         }));
+        Pages.A11y.Register();
         if (Services.MemProfile.On)
         {
             // Which WPF window gets drawn first (that is when WPF's GPU renderer loads).

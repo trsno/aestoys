@@ -107,7 +107,7 @@
                             <TextBlock TextWrapping="Wrap" FontSize="12" Foreground="{DynamicResource TextFillColorSecondaryBrush}"
                                        Text="Rest the mouse on the Start button and a bar of your apps slides in next to it" />
                         </StackPanel>
-                        <ui:ToggleSwitch x:Name="LauncherToggle" Grid.Column="1" Margin="16,0,16,0" Checked="OnChanged" Unchecked="OnChanged" />
+                        <ui:ToggleSwitch x:Name="LauncherToggle" AutomationProperties.Name="Pinned apps next to Start" Grid.Column="1" Margin="16,0,16,0" Checked="OnChanged" Unchecked="OnChanged" />
                     </Grid>
                 </ui:CardExpander.Header>
                 <StackPanel>
@@ -120,7 +120,7 @@
                             <ColumnDefinition Width="Auto" />
                             <ColumnDefinition Width="Auto" />
                         </Grid.ColumnDefinitions>
-                        <ui:TextBox x:Name="FolderBox" TextChanged="OnFolderChanged" />
+                        <ui:TextBox x:Name="FolderBox" AutomationProperties.Name="Shortcuts folder" TextChanged="OnFolderChanged" />
                         <ui:Button Grid.Column="1" Content="Browse" Margin="8,0,0,0" Click="OnBrowse" />
                         <ui:Button Grid.Column="2" Content="Open" Margin="8,0,0,0" Click="OnOpenFolder" />
                     </Grid>
@@ -131,7 +131,7 @@
                             <ColumnDefinition Width="Auto" />
                         </Grid.ColumnDefinitions>
                         <TextBlock Text="Include Windows Settings first" VerticalAlignment="Center" Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
-                        <ui:ToggleSwitch x:Name="SettingsAppToggle" Grid.Column="1" Checked="OnChanged" Unchecked="OnChanged" />
+                        <ui:ToggleSwitch x:Name="SettingsAppToggle" AutomationProperties.Name="Include Windows Settings first" Grid.Column="1" Checked="OnChanged" Unchecked="OnChanged" />
                     </Grid>
 
                     <Grid Margin="0,0,0,8">
@@ -146,7 +146,7 @@
                         </StackPanel>
                         <TextBlock x:Name="HoverText" Grid.Column="1" Width="64" TextAlignment="Right" VerticalAlignment="Center" Margin="0,0,12,0"
                                    Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
-                        <Slider x:Name="HoverSlider" Grid.Column="2" Width="220" Minimum="0" Maximum="1000" TickFrequency="10" IsSnapToTickEnabled="True"
+                        <Slider x:Name="HoverSlider" AutomationProperties.Name="Show after" Grid.Column="2" Width="220" Minimum="0" Maximum="1000" TickFrequency="10" IsSnapToTickEnabled="True"
                                 VerticalAlignment="Center" ValueChanged="OnSliderChanged" />
                     </Grid>
 
@@ -162,7 +162,7 @@
                         </StackPanel>
                         <TextBlock x:Name="LeaveText" Grid.Column="1" Width="64" TextAlignment="Right" VerticalAlignment="Center" Margin="0,0,12,0"
                                    Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
-                        <Slider x:Name="LeaveSlider" Grid.Column="2" Width="220" Minimum="0" Maximum="1000" TickFrequency="10" IsSnapToTickEnabled="True"
+                        <Slider x:Name="LeaveSlider" AutomationProperties.Name="Hide after" Grid.Column="2" Width="220" Minimum="0" Maximum="1000" TickFrequency="10" IsSnapToTickEnabled="True"
                                 VerticalAlignment="Center" ValueChanged="OnSliderChanged" />
                     </Grid>
                 </StackPanel>
