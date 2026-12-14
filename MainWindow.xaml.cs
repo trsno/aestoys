@@ -16,6 +16,7 @@ public partial class MainWindow : FluentWindow
         Nav.SetPageProviderService(new PageProvider());
         Nav.Loaded += (_, _) => StyleSeparators();
         DpiChanged += (_, _) => StyleSeparators();
+        Loaded += (_, _) => Dispatcher.BeginInvoke(() => Pages.A11y.NameTemplateParts(this), System.Windows.Threading.DispatcherPriority.ApplicationIdle);
         Loaded += (_, _) => Nav.Navigate(App.StartPage?.ToLowerInvariant() switch
         {
             "desktops" => typeof(DesktopsPage),

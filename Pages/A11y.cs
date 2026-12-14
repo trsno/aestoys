@@ -50,6 +50,29 @@ internal static class A11y
         _ => null,
     };
 
+    /// <summary>Names icon-only template parts that FindName can't reach from a class handler (the
+    /// navigation toggle and the menu's scroll buttons, whose UIA name was their icon's, "CaretUp24").</summary>
+    public static void NameTemplateParts(DependencyObject root)
+    {
+        int n = System.Windows.Media.VisualTreeHelper.GetChildrenCount(root);
+        for (int i = 0; i < n; i++)
+        {
+            var c = System.Windows.Media.VisualTreeHelper.GetChild(root, i);
+            if (c is FrameworkElement f)
+            {
+                string? label = (f.Name.Length > 0 ? f.Name : AutomationProperties.GetAutomationId(f)) switch
+                {
+                    "NavigationToggleButton" => "Navigation",
+                    "PART_ButtonScrollUp" => "Scroll up",
+                    "PART_ButtonScrollDown" => "Scroll down",
+                    _ => null,
+                };
+                if (label is not null) Name(f, label);
+            }
+            NameTemplateParts(c);
+        }
+    }
+
     /// <summary>Once at startup: names the parts of WPF-UI's templates that have no text, and the
     /// control in each card after the card's header.</summary>
     public static void Register()

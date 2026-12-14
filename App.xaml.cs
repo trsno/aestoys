@@ -428,6 +428,7 @@ public partial class App : Application
         var s = Settings.Tools.Awake;
         root.Visible = Awake is not null;
         if (Awake is null) return;
+        var awake = Awake;   // the closures below run later, after ExitApp may have cleared Awake
         var modes = new System.Collections.Generic.List<(Forms.ToolStripMenuItem Item, Func<bool> IsOn)>();
         // Always present (so the submenu keeps its size when the state changes): what's happening now.
         var info = new Forms.ToolStripMenuItem { Enabled = false };
@@ -437,8 +438,8 @@ public partial class App : Application
 
         void Refresh()
         {
-            root.Checked = Awake.Active;
-            info.Text = Awake.Active ? Awake.Describe() : "The PC sleeps as usual";
+            root.Checked = awake.Active;
+            info.Text = awake.Active ? awake.Describe() : "The PC sleeps as usual";
             foreach (var (item, isOn) in modes) item.Checked = isOn();
             display.Checked = s.KeepDisplayOn;
         }
@@ -449,16 +450,16 @@ public partial class App : Application
             modes.Add((i, isOn));
             root.DropDownItems.Add(i);
         }
-        bool Timed(string text) => Awake.Active && s.Mode == AwakeMode.Timed && _awakeTimedChoice == text;
+        bool Timed(string text) => awake.Active && s.Mode == AwakeMode.Timed && _awakeTimedChoice == text;
 
-        Item("Off", () => !Awake.Active, Awake.SetOff);
-        Item("Indefinitely", () => Awake.Active && s.Mode == AwakeMode.Indefinite, Awake.SetIndefinite);
-        Item("For 30 minutes", () => Timed("For 30 minutes"), () => Awake.SetFor(TimeSpan.FromMinutes(30)));
-        Item("For 1 hour", () => Timed("For 1 hour"), () => Awake.SetFor(TimeSpan.FromHours(1)));
-        Item("For 2 hours", () => Timed("For 2 hours"), () => Awake.SetFor(TimeSpan.FromHours(2)));
-        Item("For 4 hours", () => Timed("For 4 hours"), () => Awake.SetFor(TimeSpan.FromHours(4)));
+        Item("Off", () => !awake.Active, awake.SetOff);
+        Item("Indefinitely", () => awake.Active && s.Mode == AwakeMode.Indefinite, awake.SetIndefinite);
+        Item("For 30 minutes", () => Timed("For 30 minutes"), () => awake.SetFor(TimeSpan.FromMinutes(30)));
+        Item("For 1 hour", () => Timed("For 1 hour"), () => awake.SetFor(TimeSpan.FromHours(1)));
+        Item("For 2 hours", () => Timed("For 2 hours"), () => awake.SetFor(TimeSpan.FromHours(2)));
+        Item("For 4 hours", () => Timed("For 4 hours"), () => awake.SetFor(TimeSpan.FromHours(4)));
         root.DropDownItems.Add(new Forms.ToolStripSeparator());
-        display.Click += (_, _) => { Awake.SetKeepDisplayOn(!s.KeepDisplayOn); Refresh(); };
+        display.Click += (_, _) => { awake.SetKeepDisplayOn(!s.KeepDisplayOn); Refresh(); };
         root.DropDownItems.Add(display);
         Refresh();
     }
