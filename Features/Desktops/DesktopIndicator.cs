@@ -31,16 +31,65 @@ internal sealed class DesktopIndicator : IDisposable
     public DesktopIndicator()
     {
         _timer = new DispatcherTimer(FastTick, DispatcherPriority.Normal, (_, _) => Services.IdleProfile.Time("indicator timer", Tick), Dispatcher.CurrentDispatcher);
+        Services.InputWake.Woke += OnWoke;
+        WatchDesktops();
         Tick();
+    }
+
+    private void OnWoke() { _timer.Interval = FastTick; Tick(); }
+
+    // ---------------------------------------------------------------- desktop switches as they happen
+    //
+    // Windows writes the current desktop to the registry on every switch (gesture, Win+Ctrl+arrow,
+    // Task View), so a change notification redraws at once, also while the poll is slow.
+
+    private Microsoft.Win32.RegistryKey? _desktopsKey;
+    private System.Threading.AutoResetEvent? _desktopsChanged;
+    private System.Threading.RegisteredWaitHandle? _desktopsWait;
+    private volatile bool _disposed;
+
+    [DllImport("advapi32.dll")]
+    private static extern int RegNotifyChangeKeyValue(IntPtr key, bool subtree, int filter, IntPtr evt, bool async);
+
+    private void WatchDesktops()
+    {
+        try
+        {
+            _desktopsKey = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Explorer\VirtualDesktops");
+            if (_desktopsKey is null) return;
+            _desktopsChanged = new System.Threading.AutoResetEvent(false);
+            if (!ArmDesktopsNotify()) return;
+            var ui = _timer.Dispatcher;
+            _desktopsWait = System.Threading.ThreadPool.RegisterWaitForSingleObject(_desktopsChanged, (_, _) =>
+            {
+                if (_disposed || !ArmDesktopsNotify()) return;
+                ui.BeginInvoke(() => { if (!_disposed) Services.IdleProfile.Time("indicator desktop switch", Tick); });
+            }, null, -1, false);
+        }
+        catch (Exception e) { App.Log("indicator: can't watch desktop switches: " + e.Message); }
+    }
+
+    /// <summary>One notification per call; asked again before each redraw so none is missed.</summary>
+    private bool ArmDesktopsNotify()
+    {
+        try
+        {
+            // REG_NOTIFY_CHANGE_LAST_SET | REG_NOTIFY_THREAD_AGNOSTIC (pool threads come and go)
+            return RegNotifyChangeKeyValue(_desktopsKey!.Handle.DangerousGetHandle(), false, 0x4 | 0x10000000,
+                                           _desktopsChanged!.SafeWaitHandle.DangerousGetHandle(), true) == 0;
+        }
+        catch { return false; }
     }
 
     /// <summary>Redraw now (after a programmatic switch) instead of waiting for the next poll.</summary>
     public void Tick()
     {
-        // Every 150 ms while the PC is in use; once a second after 3 s without input (a gesture
-        // counts as input, and aestoys' own switches call Tick directly). Measured: this poll was
-        // most of aestoys' idle CPU.
-        var want = IdleMs() > 3000 ? SlowTick : FastTick;
+        // Every 150 ms while the PC is in use; once a second after 3 s without input, until the next
+        // key or mouse event (InputWake) or desktop switch (registry notification). Measured: this
+        // poll was most of aestoys' idle CPU. The slow poll still catches a video going full screen.
+        bool idle = Services.InputWake.Available && Services.InputWake.IdleMs() > 3000;
+        if (idle) Services.InputWake.Arm();
+        var want = idle ? SlowTick : FastTick;
         if (_timer is not null && _timer.Interval != want) _timer.Interval = want;
         try
         {
@@ -69,15 +118,6 @@ internal sealed class DesktopIndicator : IDisposable
     }
 
     private static readonly TimeSpan FastTick = TimeSpan.FromMilliseconds(150), SlowTick = TimeSpan.FromSeconds(1);
-
-    [StructLayout(LayoutKind.Sequential)] private struct LASTINPUTINFO { public uint cbSize, dwTime; }
-    [DllImport("user32.dll")] private static extern bool GetLastInputInfo(ref LASTINPUTINFO info);
-
-    private static uint IdleMs()
-    {
-        var li = new LASTINPUTINFO { cbSize = 8 };
-        return GetLastInputInfo(ref li) ? (uint)Environment.TickCount - li.dwTime : 0;
-    }
 
     // AutoHotkey's Round() sends .5 away from zero; C#'s default goes to even and lands 1 px off the logo.
     private static int R(double v) => (int)Math.Round(v, MidpointRounding.AwayFromZero);
@@ -123,6 +163,11 @@ internal sealed class DesktopIndicator : IDisposable
 
     public void Dispose()
     {
+        _disposed = true;
+        Services.InputWake.Woke -= OnWoke;
+        _desktopsWait?.Unregister(null);
+        _desktopsKey?.Dispose();
+        _desktopsChanged?.Dispose();
         _timer.Stop();
         _window.Dispose();
     }

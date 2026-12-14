@@ -228,6 +228,7 @@ public partial class App : Application
             Eyes = new Features.Tools.EyeRest(Settings); Services.MemProfile.Mark("eye rest");
         }
         catch (Exception ex) { Log("tools: " + ex); }
+        Services.InputWake.Attach(Hook, Mouse, Dispatcher);
         ApplyFeatureSettings();
         Services.MemProfile.Mark("feature settings applied");
         // WPF-UI's title bar is 48 DIP but its template pins minimize/maximize/close at 30 and to

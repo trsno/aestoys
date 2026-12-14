@@ -50,29 +50,17 @@ internal sealed class StartLauncher : IDisposable
         LoadItems();
         if (Measure() is { } g) LoadIcons(g.Icon);   // load icons now so the first hover is instant too
         _timer = new DispatcherTimer(FastTick, DispatcherPriority.Normal, (_, _) => Services.IdleProfile.Time("launcher timer", Tick), Dispatcher.CurrentDispatcher);
-        _mouse = OnAnyMouse;
-        App.Mouse?.Add(_mouse);
+        Services.InputWake.Woke += OnWoke;
     }
 
-    private readonly Interop.MouseHook.MouseHandler _mouse;
-    private volatile bool _idle, _disposed;
-    private int _wakePosted;
-
-    /// <summary>On the mouse hook's thread: the first movement after an idle spell brings the
-    /// 20/100 ms checks back at once, so hovering Start is as quick as ever.</summary>
-    private bool OnAnyMouse(int msg, Native.POINT pt, int wheel, bool injected)
+    private void OnWoke()
     {
-        if (_idle && !_disposed && System.Threading.Interlocked.Exchange(ref _wakePosted, 1) == 0)
-            _timer.Dispatcher.BeginInvoke(() =>
-            {
-                _wakePosted = 0;
-                if (!_idle || _disposed) return;
-                _idle = false;
-                _timer.Interval = FastTick;
-                Tick();
-            });
-        return false;
+        if (_disposed) return;
+        _timer.Interval = FastTick;
+        Tick();
     }
+
+    private volatile bool _disposed;
 
     /// <summary>Re-reads the folder (after a settings change).</summary>
     public void Reload()
@@ -86,6 +74,7 @@ internal sealed class StartLauncher : IDisposable
     public void Demo(double seconds)
     {
         _demoUntil = Environment.TickCount64 + (long)(seconds * 1000);
+        _timer.Interval = FastTick;
         if (Measure() is { } g) Show(g);
     }
 
@@ -114,14 +103,6 @@ internal sealed class StartLauncher : IDisposable
     private int _iconGen;
     private static readonly TimeSpan FastTick = TimeSpan.FromMilliseconds(20), SlowTick = TimeSpan.FromMilliseconds(100), IdleTick = TimeSpan.FromSeconds(2);
 
-    [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)] private struct LASTINPUTINFO { public uint cbSize, dwTime; }
-    [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern bool GetLastInputInfo(ref LASTINPUTINFO info);
-
-    private static uint IdleMs()
-    {
-        var li = new LASTINPUTINFO { cbSize = 8 };
-        return GetLastInputInfo(ref li) ? (uint)Environment.TickCount - li.dwTime : 0;
-    }
 
     /// <summary>
     /// Loads the icons in the background (the first time, or after a change, that starts the icon
@@ -336,8 +317,10 @@ internal sealed class StartLauncher : IDisposable
         // the 20 ms tick was most of aestoys's idle CPU). Near it, or while shown, every 20 ms.
         bool near = _shown || Math.Abs(my - (g.Ty + g.Th / 2)) < g.Th / 2 + 300;
         // Nobody at the PC for 3 s (and the bar hidden): every 2 s, until the mouse moves again.
-        _idle = !_shown && IdleMs() > 3000 && App.Mouse is not null;
-        var want = _idle ? IdleTick : near ? FastTick : SlowTick;
+        // Hovering needs the mouse, whose first movement wakes us (InputWake).
+        bool idle = !_shown && now >= _demoUntil && Services.InputWake.Available && Services.InputWake.IdleMs() > 3000;
+        if (idle) Services.InputWake.Arm();
+        var want = idle ? IdleTick : near ? FastTick : SlowTick;
         if (_timer.Interval != want) _timer.Interval = want;
         if (!_shown && !inStart) { _hoverAt = 0; return; }   // fast path: mouse not on Start
 
@@ -445,7 +428,7 @@ internal sealed class StartLauncher : IDisposable
     public void Dispose()
     {
         _disposed = true;
-        App.Mouse?.Remove(_mouse);
+        Services.InputWake.Woke -= OnWoke;
         _timer.Stop();
         _window.Dispose();
         foreach (var b in _icons) b?.Dispose();
