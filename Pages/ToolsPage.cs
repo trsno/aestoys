@@ -1,6 +1,7 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
@@ -251,7 +252,7 @@ public sealed class ToolsPage : Page
             {
                 body.Children.Add(WallpaperEditor());
                 body.Children.Add(Text("Colour around pictures that don't fill the screen", 100, () => T.Wallpaper.Background, v => T.Wallpaper.Background = v));
-                body.Children.Add(Note("aestoys draws one image per virtual desktop that covers all monitors, and gives it to that desktop with Windows' \"Span\" position, so Windows switches them with the desktop by itself. Windows is put in picture mode while this is on. Images are drawn again only when a picture, its sizing or the monitor layout changes; they're kept in %LOCALAPPDATA%\\aestoys\\wallpaper. A picture for one desktop wins over \"Every desktop\"; monitors without a picture are left in the colour above. Switching this off puts each desktop's previous wallpaper back (or the solid colour, if that was what you had)."));
+                body.Children.Add(Note("aestoys draws one image per virtual desktop that covers all monitors, and gives it to that desktop with Windows' \"Span\" position, so Windows switches them with the desktop by itself. Windows is put in picture mode while this is on. Images are drawn again only when a picture, its sizing or the monitor layout changes; they're kept in %LOCALAPPDATA%\\aestoys\\wallpaper, with aestoys' own copy of each picture, so moving or deleting the original changes nothing. A picture for one desktop wins over \"Every desktop\"; monitors without a picture are left in the colour above. Switching this off puts each desktop's previous wallpaper back (or the solid colour, if that was what you had)."));
             });
         Tool(SymbolRegular.Eye24, "Eye rest reminders", $"Every {T.EyeRest.IntervalMinutes} minutes, a reminder to look away from the screen for 20 seconds (also in the tray menu)",
             () => T.EyeRest.Enabled, v => T.EyeRest.Enabled = v, body =>
@@ -458,13 +459,15 @@ public sealed class ToolsPage : Page
                 foreach (var rule in T.Wallpaper.Rules.Where(r => string.Equals(r.Monitor, id, StringComparison.OrdinalIgnoreCase)).ToList())
                     outer.Children.Add(WallpaperRow(rule, ids, Rebuild));
                 var add = new Wpf.Ui.Controls.Button { Content = "Add a picture", Icon = new SymbolIcon(SymbolRegular.Add24), Margin = new Thickness(0, 2, 0, 4) };
-                add.Click += (_, _) =>
+                add.Click += async (_, _) =>
                 {
                     var used = T.Wallpaper.Rules.Where(r => string.Equals(r.Monitor, id, StringComparison.OrdinalIgnoreCase)).Select(r => r.Desktop ?? "").ToHashSet(StringComparer.OrdinalIgnoreCase);
                     string desktop = !used.Contains("") ? "" : ids.FirstOrDefault(d => !used.Contains(d)) ?? "";
                     string? file = PickImage(null);
                     if (file is null) return;
-                    Changed(() => T.Wallpaper.Rules.Add(new WallpaperRule { Monitor = id, MonitorName = name, Desktop = desktop, Image = file }));
+                    string? copy = await KeepPicture(file);
+                    if (copy is null) return;
+                    Changed(() => T.Wallpaper.Rules.Add(new WallpaperRule { Monitor = id, MonitorName = name, Desktop = desktop, Image = copy, Original = file }));
                     Rebuild();
                 };
                 outer.Children.Add(add);
@@ -501,37 +504,57 @@ public sealed class ToolsPage : Page
         var label = new TextBlock { TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 6, 0) };
         void Show()
         {
-            label.Text = System.IO.Path.GetFileName(rule.Image);
-            label.ToolTip = rule.Image;
+            string shown = string.IsNullOrEmpty(rule.Original) ? rule.Image : rule.Original;
+            label.Text = System.IO.Path.GetFileName(shown);
+            label.ToolTip = Features.Tools.Wallpapers.IsKept(rule.Image) ? $"{shown}\n(aestoys keeps its own copy)" : shown;
             bool ok = System.IO.File.Exists(rule.Image);
             label.SetResourceReference(TextBlock.ForegroundProperty, ok ? "TextFillColorPrimaryBrush" : "SystemFillColorCriticalBrush");
             if (!ok) { label.Text += " (missing)"; thumb.Source = null; return; }
-            try
+            // Decoded off the UI thread: a large PNG is read whole even for a small thumbnail.
+            string path = rule.Image;
+            _ = Task.Run(() =>
             {
-                var bi = new System.Windows.Media.Imaging.BitmapImage();
-                bi.BeginInit();
-                bi.UriSource = new Uri(rule.Image);
-                bi.DecodePixelWidth = 128;   // a thumbnail, not the whole picture in memory
-                bi.CacheOption = System.Windows.Media.Imaging.BitmapCacheOption.OnLoad;
-                bi.CreateOptions = System.Windows.Media.Imaging.BitmapCreateOptions.IgnoreColorProfile;
-                bi.EndInit();
-                bi.Freeze();
-                thumb.Source = bi;
-            }
-            catch { thumb.Source = null; }
+                try
+                {
+                    var bi = new System.Windows.Media.Imaging.BitmapImage();
+                    bi.BeginInit();
+                    bi.UriSource = new Uri(path);
+                    bi.DecodePixelWidth = 128;   // a thumbnail, not the whole picture in memory
+                    bi.CacheOption = System.Windows.Media.Imaging.BitmapCacheOption.OnLoad;
+                    bi.CreateOptions = System.Windows.Media.Imaging.BitmapCreateOptions.IgnoreColorProfile;
+                    bi.EndInit();
+                    bi.Freeze();
+                    return bi;
+                }
+                catch { return null; }
+            }).ContinueWith(t => { if (rule.Image == path) thumb.Source = t.Result; }, TaskScheduler.FromCurrentSynchronizationContext());
         }
         Show();
         var browse = new Wpf.Ui.Controls.Button { Content = "Change…", VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 6, 0) };
-        browse.Click += (_, _) =>
+        browse.Click += async (_, _) =>
         {
-            if (PickImage(rule.Image) is { } f) { Changed(() => rule.Image = f); Show(); }
+            if (PickImage(string.IsNullOrEmpty(rule.Original) ? rule.Image : rule.Original) is not { } f) return;
+            if (await KeepPicture(f) is not { } copy) return;
+            Changed(() => { rule.Image = copy; rule.Original = f; });
+            Show();
         };
         var del = new Wpf.Ui.Controls.Button { Icon = new SymbolIcon(SymbolRegular.Delete24), ToolTip = "Remove", VerticalAlignment = VerticalAlignment.Center };
+        System.Windows.Automation.AutomationProperties.SetName(del, "Remove this picture");
         del.Click += (_, _) => { Changed(() => T.Wallpaper.Rules.Remove(rule)); rebuild(); };
         desk.VerticalAlignment = fit.VerticalAlignment = VerticalAlignment.Center;
+        System.Windows.Automation.AutomationProperties.SetName(desk, "Which desktop");
+        System.Windows.Automation.AutomationProperties.SetName(fit, "Sizing");
+        System.Windows.Automation.AutomationProperties.SetName(browse, "Change picture");
         var row = Cols((thumb, GridLength.Auto), (label, Star), (browse, GridLength.Auto), (desk, GridLength.Auto), (fit, GridLength.Auto), (del, GridLength.Auto));
         row.Margin = new Thickness(0, 3, 0, 3);
         return row;
+    }
+
+    /// <summary>aestoys' copy of a picked picture, or null (with a message) when it can't be read.</summary>
+    private static async Task<string?> KeepPicture(string file)
+    {
+        try { return await Task.Run(() => Features.Tools.Wallpapers.KeepPicture(file)); }
+        catch (Exception e) { App.Notify("Wallpapers", $"Can't use {System.IO.Path.GetFileName(file)}: {e.Message}"); return null; }
     }
 
     private static string? PickImage(string? current)
@@ -631,6 +654,7 @@ public sealed class ToolsPage : Page
                 g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
                 g.Children.Add(row(e));
                 var del = new Wpf.Ui.Controls.Button { Icon = new SymbolIcon(SymbolRegular.Delete24), ToolTip = "Remove", VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 5, 0, 0) };
+                System.Windows.Automation.AutomationProperties.SetName(del, "Remove");
                 del.Click += (_, _) => { Changed(() => list().Remove(e)); Rebuild(); };
                 Grid.SetColumn(del, 1);
                 g.Children.Add(del);

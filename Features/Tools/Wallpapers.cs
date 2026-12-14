@@ -202,6 +202,7 @@ public static class Wallpapers
         {
             Stop();
             if (s.Before is not null) Restore(settings);
+            CleanPictures(s);
             return;
         }
         if (!_hooked)
@@ -260,6 +261,53 @@ public static class Wallpapers
 
     /// <summary>What one desktop's image is made of.</summary>
     private sealed record Plan(string DesktopId, int Number, Rectangle Canvas, List<(Rectangle Area, WallpaperRule? Rule)> Areas, Color Background, string File);
+
+    /// <summary>aestoys' copies of the pictures in use.</summary>
+    public static readonly string Pictures = Path.Combine(Folder, "pictures");
+
+    /// <summary>Copies a picture into aestoys' folder (named after it, plus a hash of its contents, so
+    /// one picture is kept once) and returns the copy. Runs off the UI thread: pictures can be large.</summary>
+    public static string KeepPicture(string source)
+    {
+        if (IsKept(source)) return source;
+        Directory.CreateDirectory(Pictures);
+        string hash;
+        using (var fs = new FileStream(source, FileMode.Open, FileAccess.Read, FileShare.ReadWrite, 1 << 16))
+            hash = Convert.ToHexString(SHA256.HashData(fs))[..10].ToLowerInvariant();
+        string name = Path.GetFileNameWithoutExtension(source);
+        if (name.Length > 60) name = name[..60];
+        string copy = Path.Combine(Pictures, $"{name}-{hash}{Path.GetExtension(source).ToLowerInvariant()}");
+        lock (_justKept) _justKept[copy] = DateTime.UtcNow;   // not in a rule yet: CleanPictures leaves it
+        if (!File.Exists(copy))
+        {
+            File.Copy(source, copy + ".tmp", true);
+            File.Move(copy + ".tmp", copy, true);
+        }
+        return copy;
+    }
+
+    private static readonly Dictionary<string, DateTime> _justKept = new(StringComparer.OrdinalIgnoreCase);
+
+    public static bool IsKept(string path) => path.StartsWith(Pictures + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>Deletes copies no rule uses any more.</summary>
+    private static void CleanPictures(WallpaperSettings s)
+    {
+        try
+        {
+            if (!Directory.Exists(Pictures)) return;
+            var used = new HashSet<string>(s.Rules.Select(r => r.Image), StringComparer.OrdinalIgnoreCase);
+            lock (_justKept)
+            {
+                foreach (var k in _justKept.Where(k => k.Value < DateTime.UtcNow.AddMinutes(-10)).Select(k => k.Key).ToList()) _justKept.Remove(k);
+                used.UnionWith(_justKept.Keys);
+            }
+            foreach (var f in Directory.EnumerateFiles(Pictures))
+                if (!used.Contains(f) && !f.EndsWith(".tmp", StringComparison.OrdinalIgnoreCase))
+                    try { File.Delete(f); } catch { }
+        }
+        catch { }
+    }
 
     private static async Task RunAsync(AppSettings settings)
     {
@@ -341,6 +389,7 @@ public static class Wallpapers
         // In picture mode Windows redraws for the per-desktop call itself (the watch covers the rest).
         if (BackgroundType() != 0) ShowCurrent(desktops, force: true);
         if (missingPictures > 0 && changed) App.Log($"wallpapers: {missingPictures} desktop(s) kept as they are: a picture is missing");
+        CleanPictures(s);
         if (changed || missing.Count > 0) App.Log($"wallpapers: {plans.Count} desktop(s) up to date, {missing.Count} image(s) drawn{_drawInfo}");
         CleanUp();
     }

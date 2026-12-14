@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 
 namespace Aestoys.Services;
@@ -210,7 +210,10 @@ public sealed class WallpaperRule
     public string MonitorName { get; set; } = "";
     /// <summary>A virtual desktop's ID ("{...}"), or empty for every desktop without its own picture.</summary>
     public string Desktop { get; set; } = "";
+    /// <summary>aestoys' own copy of the picture (so moving or deleting the original changes nothing).</summary>
     public string Image { get; set; } = "";
+    /// <summary>Where the picture was picked from, shown in Settings.</summary>
+    public string Original { get; set; } = "";
     public WallpaperFit Fit { get; set; } = WallpaperFit.Fill;
 }
 
