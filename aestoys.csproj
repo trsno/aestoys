@@ -53,20 +53,25 @@
        an unchanged build keeps its folder (aestoys then has nothing to re-register).
        shellext\current.txt names the folder to use. -->
   <Target Name="PublishShellExt" AfterTargets="Publish">
-    <MSBuild Projects="ShellExt\aestoys.ShellExt.csproj" Targets="Restore;Build" Properties="Configuration=Release;PublishSingleFile=false;RuntimeIdentifier=win-x64" />
+    <MSBuild Projects="ShellExt\aestoys.ShellExt.csproj" Targets="Restore;Build" Properties="Configuration=Release;PublishSingleFile=false;RuntimeIdentifier=win-x64;EnableSourceControlManagerQueries=false" />
     <PropertyGroup>
       <ShellExtBin>ShellExt\bin\Release\net10.0-windows10.0.19041.0\win-x64\</ShellExtBin>
     </PropertyGroup>
-    <GetFileHash Files="$(ShellExtBin)aestoys.ShellExt.dll" Algorithm="SHA256">
-      <Output TaskParameter="Hash" PropertyName="ShellExtHash" />
-    </GetFileHash>
-    <PropertyGroup>
-      <ShellExtName>$(ShellExtHash.Substring(0,12))</ShellExtName>
-      <ShellExtDir>$(PublishDir)shellext\$(ShellExtName)\</ShellExtDir>
-    </PropertyGroup>
+    <!-- The folder is named after every file in it (the build has no git commit in it, so an unchanged
+         add-on hashes the same after a commit elsewhere). -->
     <ItemGroup>
       <ShellExtFiles Include="$(ShellExtBin)**\*" Exclude="$(ShellExtBin)**\*.pdb" />
     </ItemGroup>
+    <GetFileHash Files="@(ShellExtFiles)" Algorithm="SHA256">
+      <Output TaskParameter="Items" ItemName="ShellExtHashes" />
+    </GetFileHash>
+    <Hash ItemsToHash="@(ShellExtHashes->'%(RecursiveDir)%(Filename)%(Extension)=%(FileHash)')">
+      <Output TaskParameter="HashResult" PropertyName="ShellExtHash" />
+    </Hash>
+    <PropertyGroup>
+      <ShellExtName>$(ShellExtHash.ToUpperInvariant().Substring(0,12))</ShellExtName>
+      <ShellExtDir>$(PublishDir)shellext\$(ShellExtName)\</ShellExtDir>
+    </PropertyGroup>
     <Copy Condition="!Exists('$(ShellExtDir)aestoys.ShellExt.comhost.dll')" SourceFiles="@(ShellExtFiles)" DestinationFiles="@(ShellExtFiles->'$(ShellExtDir)%(RecursiveDir)%(Filename)%(Extension)')" />
     <WriteLinesToFile File="$(PublishDir)shellext\current.txt" Lines="$(ShellExtName)" Overwrite="true" WriteOnlyWhenDifferent="true" />
   </Target>
@@ -99,7 +104,7 @@
       <FcOut>$([System.IO.Path]::GetFullPath('$(PublishDir)fileconverter'))</FcOut>
     </PropertyGroup>
     <Exec Command="dotnet publish &quot;$(FcDir)\FileConverter\FileConverter.csproj&quot; -c Release -o &quot;$(FcOut)&quot; -nologo -v:q" />
-    <Exec Command="dotnet build &quot;$(FcDir)\FileConverterExtension\FileConverterExtension.csproj&quot; -c Release -nologo -v:q" />
+    <Exec Command="dotnet build &quot;$(FcDir)\FileConverterExtension\FileConverterExtension.csproj&quot; -c Release -nologo -v:q -p:EnableSourceControlManagerQueries=false" />
     <GetFileHash Files="$(FcDir)\FileConverterExtension\bin\Release\net48\FileConverterExtension.dll" Algorithm="SHA256">
       <Output TaskParameter="Hash" PropertyName="FcExtHash" />
     </GetFileHash>
