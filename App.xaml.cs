@@ -109,6 +109,14 @@ public partial class App : Application
             return;
         }
 
+        // --demo-gemini: one Gemini read of a generated picture (see GeminiOcr.RunDemo), then exit.
+        if (e.Args.Contains("--demo-gemini", StringComparer.OrdinalIgnoreCase))
+        {
+            Features.Tools.GeminiOcr.RunDemo();
+            Shutdown();
+            return;
+        }
+
         // --exit: ask the running copy to quit cleanly (undoing what it changed on other windows).
         if (e.Args.Contains("--exit", StringComparer.OrdinalIgnoreCase))
         {

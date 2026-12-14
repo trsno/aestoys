@@ -105,19 +105,21 @@ internal static class GeminiOcr
             ["generationConfig"] = new JsonObject { ["temperature"] = 0 },
         };
 
-        // Google answers 503 (model overloaded) or 500 in busy spells: retry, then try the lighter
-        // model, which is usually less loaded, before giving up.
+        // Google answers 503 (model overloaded) or 500 in busy spells. The lighter model is usually
+        // less loaded, so it goes next and the chosen one gets a last retry after a pause: in the log,
+        // every read that survived a busy spell was Flash-Lite's, never an immediate retry's.
         string bodyJson = body.ToJsonString();
         model = model.Trim();
-        var attempts = new System.Collections.Generic.List<(string Model, int DelayMs)> { (model, 0), (model, 1500) };
+        var attempts = new System.Collections.Generic.List<(string Model, int DelayMs)> { (model, 0) };
         if (!model.Equals(FallbackModel, StringComparison.OrdinalIgnoreCase)) attempts.Add((FallbackModel, 0));
-        else attempts.Add((model, 4000));
+        attempts.Add((model, 2000));
 
         string json = "";
         for (int i = 0; ; i++)
         {
             if (i > 0)
-                status?.Invoke(attempts[i].Model == attempts[i - 1].Model ? "Gemini is busy, retrying" : "Gemini is busy, trying Flash-Lite", attempts[i].Model);
+                status?.Invoke(attempts[i].Model.Equals(FallbackModel, StringComparison.OrdinalIgnoreCase) && !model.Equals(FallbackModel, StringComparison.OrdinalIgnoreCase)
+                    ? "Gemini is busy, trying Flash-Lite" : "Gemini is busy, retrying", attempts[i].Model);
             if (attempts[i].DelayMs > 0) await Task.Delay(attempts[i].DelayMs, cancel).ConfigureAwait(false);
             using var req = new HttpRequestMessage(HttpMethod.Post, Endpoint + Uri.EscapeDataString(attempts[i].Model) + ":generateContent")
             {
@@ -155,6 +157,30 @@ internal static class GeminiOcr
                     sb.Append(t.GetString());
         string text = StripFences(sb.ToString()).Trim();
         return new Result(IsUnreadable(text) ? Unreadable : text, model);
+    }
+
+    /// <summary>aestoys --demo-gemini: one read of a small generated picture through the real request
+    /// and retry path, with each attempt's timing in the log. Meant for AESTOYS_GEMINI_ENDPOINT
+    /// pointing at a local stub; no screen is captured.</summary>
+    public static void RunDemo()
+    {
+        using var bmp = new System.Drawing.Bitmap(160, 40);
+        using (var g = System.Drawing.Graphics.FromImage(bmp))
+        {
+            g.Clear(System.Drawing.Color.White);
+            using var f = new System.Drawing.Font("Segoe UI", 16);
+            g.DrawString("demo 123", f, System.Drawing.Brushes.Black, 4, 4);
+        }
+        using var ms = new System.IO.MemoryStream();
+        bmp.Save(ms, System.Drawing.Imaging.ImageFormat.Png);
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        try
+        {
+            var r = ReadAsync(ms.ToArray(), Environment.GetEnvironmentVariable("AESTOYS_GEMINI_KEY") ?? "demo", "gemini-flash-latest", null, "",
+                (t, d) => App.Log($"gemini demo: {sw.ElapsedMilliseconds} ms: {t} [{d}]"), System.Threading.CancellationToken.None).GetAwaiter().GetResult();
+            App.Log($"gemini demo: {sw.ElapsedMilliseconds} ms: read by {r.Model}: {r.Text.Length} characters");
+        }
+        catch (Exception e) { App.Log($"gemini demo: {sw.ElapsedMilliseconds} ms: failed: {ShortReason(e)} ({e.Message})"); }
     }
 
     /// <summary>True when the reply has no readable text: only &lt;null&gt; markers (any case, escaped or not) and whitespace.</summary>

@@ -208,8 +208,8 @@ internal sealed class TextExtractor : IDisposable
         }
         catch (Exception e)
         {
+            if (cts.IsCancellationRequested) { App.Log("text extractor: cancelled"); return; }   // not an error
             App.Log("text extractor: " + e);
-            if (cts.IsCancellationRequested) return;
             finished = true;
             if (S.Sounds) UiSounds.Nothing();
             _indicator.Show(anchor, "Couldn't read the text", Indicator.Kind.Failed, e.Message);
