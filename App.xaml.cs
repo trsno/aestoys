@@ -469,11 +469,29 @@ public partial class App : Application
         {
             ApplicationThemeManager.ApplySystemTheme();
             _main = new MainWindow();
-            _main.Closed += (_, _) => { _main = null; Pages.DeferredSave.Flush(); };
+            _main.Closed += (_, _) => { _main = null; Pages.DeferredSave.Flush(); CollectSoon(); };
         }
         _main.Show();
         if (_main.WindowState == WindowState.Minimized) _main.WindowState = WindowState.Normal;
         _main.Activate();
+    }
+
+    /// <summary>
+    /// The closed settings window is garbage, but an idle tray app allocates too little for the GC to
+    /// run on its own, so its ~30 MB would stay until something else allocates. One full, compacting
+    /// collection a few seconds after closing gives it back (skipped if Settings is open again).
+    /// </summary>
+    private void CollectSoon()
+    {
+        var t = new System.Windows.Threading.DispatcherTimer(System.Windows.Threading.DispatcherPriority.ApplicationIdle) { Interval = TimeSpan.FromSeconds(5) };
+        t.Tick += (_, _) =>
+        {
+            t.Stop();
+            if (_main is not null) return;
+            System.Runtime.GCSettings.LargeObjectHeapCompactionMode = System.Runtime.GCLargeObjectHeapCompactionMode.CompactOnce;
+            GC.Collect(2, GCCollectionMode.Forced, blocking: true, compacting: true);
+        };
+        t.Start();
     }
 
     /// <summary>Starts or stops the desktop, placement and launcher features to match the settings.</summary>
