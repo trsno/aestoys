@@ -60,7 +60,8 @@ internal static class A11y
             var c = System.Windows.Media.VisualTreeHelper.GetChild(root, i);
             if (c is FrameworkElement f)
             {
-                string? label = (f.Name.Length > 0 ? f.Name : AutomationProperties.GetAutomationId(f)) switch
+                string id = AutomationProperties.GetAutomationId(f);
+                string? label = id == "NavigationToggleButton" ? "Navigation" : f.Name switch
                 {
                     "NavigationToggleButton" => "Navigation",
                     "PART_ButtonScrollUp" => "Scroll up",
