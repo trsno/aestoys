@@ -1,6 +1,6 @@
 # File Converter in aestoys
 
-Vendored from https://github.com/trsno/FileConverter, branch `dotnet-port` (commit 05213e3),
+Vendored from https://github.com/trsno/FileConverter, branch `dotnet-port` (commit 7a0d60f),
 a .NET 10 port of https://github.com/Tichau/FileConverter (GPL-3.0, see LICENSE.md) with upstream fixes and pull requests.
 Make changes in that fork, then refresh this copy:
 

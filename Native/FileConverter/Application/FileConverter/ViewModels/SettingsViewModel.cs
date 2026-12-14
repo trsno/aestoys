@@ -60,7 +60,19 @@ namespace FileConverter.ViewModels
         public SettingsViewModel()
         {
             this.getChangeLogContentCommand = new RelayCommand(this.DownloadChangeLogAction);
-            this.openUrlCommand = new RelayCommand<string>((url) => Process.Start(url));
+            // .NET (unlike .NET Framework) only opens a URL through the shell when asked to; without
+            // UseShellExecute, clicking a help link threw and closed the settings window.
+            this.openUrlCommand = new RelayCommand<string>((url) =>
+            {
+                try
+                {
+                    Process.Start(new ProcessStartInfo(url) { UseShellExecute = true })?.Dispose();
+                }
+                catch (System.Exception exception)
+                {
+                    Diagnostics.Debug.LogError($"Can't open {url}: {exception.Message}");
+                }
+            });
             this.createFolderCommand = new RelayCommand(this.CreateFolder);
             this.newPresetCommand = new RelayCommand(() => this.AddNewPreset(false));
             this.duplicatePresetCommand = new RelayCommand(() => this.AddNewPreset(true), this.CanDuplicateSelectedPreset);
