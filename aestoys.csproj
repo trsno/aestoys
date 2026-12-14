@@ -67,10 +67,18 @@
     <GetFileHash Files="Native\NilesoftShell\dist\shell.dll" Algorithm="SHA256">
       <Output TaskParameter="Hash" PropertyName="NilesoftHash" />
     </GetFileHash>
+    <PropertyGroup>
+      <NilesoftDir>$(PublishDir)nilesoft\$(NilesoftHash.Substring(0,12))\</NilesoftDir>
+    </PropertyGroup>
     <ItemGroup>
-      <NilesoftFiles Include="Native\NilesoftShell\dist\**\*" />
+      <!-- The folder is named after the DLL's hash, so a shell.dll already there is this one; programs
+           that showed a file dialog keep it open, so it can't be copied over. -->
+      <NilesoftFiles Include="Native\NilesoftShell\dist\**\*" Exclude="Native\NilesoftShell\dist\shell.dll" />
+      <NilesoftFiles Include="Native\NilesoftShell\dist\shell.dll" Condition="!Exists('$(NilesoftDir)shell.dll')" />
     </ItemGroup>
-    <Copy SourceFiles="@(NilesoftFiles)" DestinationFiles="@(NilesoftFiles->'$(PublishDir)nilesoft\$(NilesoftHash.Substring(0,12))\%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" />
+    <Copy SourceFiles="@(NilesoftFiles)" DestinationFiles="@(NilesoftFiles->'$(NilesoftDir)%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" />
+    <!-- Which folder is the current build (going back to an earlier build reuses its older folder). -->
+    <WriteLinesToFile File="$(PublishDir)nilesoft\current.txt" Lines="$(NilesoftHash.Substring(0,12))" Overwrite="true" WriteOnlyWhenDifferent="true" />
   </Target>
   <!-- File Converter (GPL-3, its own exe): Native\FileConverter, published to fileconverter\. Exec rather
        than the MSBuild task so aestoys' PublishDir/PublishSingleFile don't leak into it. Its net48 Explorer

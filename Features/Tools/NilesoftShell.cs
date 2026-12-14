@@ -133,11 +133,19 @@ internal static class NilesoftShell
     public static string MenuPath => Path.Combine(ConfigDir, "aestoys-menu.nss");
     private const string ImportLine = "import 'aestoys-menu.nss'";
 
-    /// <summary>The newest build next to aestoys.exe (nilesoft\&lt;hash&gt;\shell.dll), or null.</summary>
+    /// <summary>The current build next to aestoys.exe (nilesoft\&lt;hash&gt;\shell.dll, named in
+    /// nilesoft\current.txt by the publish), else the newest one, or null.</summary>
     public static string? Dll()
     {
         string root = Path.Combine(AppContext.BaseDirectory, "nilesoft");
         if (!Directory.Exists(root)) return null;
+        try
+        {
+            string named = File.ReadAllText(Path.Combine(root, "current.txt")).Trim();
+            string dll = Path.Combine(root, named, "shell.dll");
+            if (named.Length > 0 && named.IndexOfAny(Path.GetInvalidFileNameChars()) < 0 && File.Exists(dll)) return dll;
+        }
+        catch { }
         return Directory.GetDirectories(root)
             .Select(d => new FileInfo(Path.Combine(d, "shell.dll")))
             .Where(f => f.Exists)
