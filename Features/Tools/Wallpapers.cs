@@ -280,6 +280,7 @@ public static class Wallpapers
         var canvas = monitors.Select(m => m.Bounds).Aggregate(Rectangle.Union);
         var background = ParseColour(s.Background);
         var plans = new List<Plan>();
+        int missingPictures = 0;
         for (int i = 0; i < desktops.Length; i++)
         {
             string d = desktops[i];
@@ -287,8 +288,16 @@ public static class Wallpapers
             // Monitors without a picture of their own keep the desktop's previous one, sized as before
             // (Span stretches whatever a desktop has across all monitors, so every desktop needs an image).
             var previous = Previous(s, d);
+            bool gone = false;
             foreach (var m in monitors)
-                areas.Add((m.Bounds, Pick(s.Rules, m.Id, d) ?? Pick(s.Rules, m.Id, "") ?? previous));
+            {
+                var rule = Pick(s.Rules, m.Id, d) ?? Pick(s.Rules, m.Id, "");
+                if (rule is not null && !File.Exists(rule.Image)) gone = true;
+                areas.Add((m.Bounds, rule ?? previous));
+            }
+            // A picture was moved or deleted: keep what this desktop shows rather than draw it without
+            // (Settings marks it as missing). It's drawn again once the file is back or replaced.
+            if (gone) { missingPictures++; continue; }
             plans.Add(new Plan(d, i, canvas, areas, background, Path.Combine(Folder, Hash(canvas, areas, background) + ".jpg")));
         }
         // Even with no picture for any connected monitor (say, only a docked one had one), the images
@@ -331,6 +340,7 @@ public static class Wallpapers
         // call switches Windows to picture mode (for every desktop).
         // In picture mode Windows redraws for the per-desktop call itself (the watch covers the rest).
         if (BackgroundType() != 0) ShowCurrent(desktops, force: true);
+        if (missingPictures > 0 && changed) App.Log($"wallpapers: {missingPictures} desktop(s) kept as they are: a picture is missing");
         if (changed || missing.Count > 0) App.Log($"wallpapers: {plans.Count} desktop(s) up to date, {missing.Count} image(s) drawn{_drawInfo}");
         CleanUp();
     }

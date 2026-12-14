@@ -490,6 +490,11 @@ internal static class NilesoftShell
             }
             if (created.Count > 0) k.SetValue(CreatedNewMenuKeysValue, string.Join(";", created.Distinct()));
         }
+        // Shell's taskbar hook stops Windows' own taskbar menu from opening (Windows 11 26100.10137 /
+        // 26320), and aestoys adds nothing to the taskbar menu, so Shell leaves the taskbar alone.
+        // Shell reads this on every right-click.
+        using (var k = Registry.CurrentUser.CreateSubKey(ShellKey + @"\disable"))
+            if (k.GetValue("taskbar") is not int t || t != 1) { k.SetValue("taskbar", 1, RegistryValueKind.DWord); changed = true; }
         if (changed)
         {
             SHChangeNotify(0x08000000 /* SHCNE_ASSOCCHANGED */, 0, IntPtr.Zero, IntPtr.Zero);
@@ -513,6 +518,7 @@ internal static class NilesoftShell
             foreach (var id in ((k?.GetValue(CreatedNewMenuKeysValue) as string) ?? "").Split(';', StringSplitOptions.RemoveEmptyEntries))
                 try { Registry.CurrentUser.DeleteSubKeyTree($@"Software\Classes\CLSID\{id}", false); } catch { }
             k?.DeleteValue(CreatedNewMenuKeysValue, false);
+            k?.DeleteSubKeyTree("disable", false);
         }
         catch { }
         SHChangeNotify(0x08000000, 0, IntPtr.Zero, IntPtr.Zero);
