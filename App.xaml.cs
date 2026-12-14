@@ -489,7 +489,9 @@ public partial class App : Application
             t.Stop();
             if (_main is not null) return;
             System.Runtime.GCSettings.LargeObjectHeapCompactionMode = System.Runtime.GCLargeObjectHeapCompactionMode.CompactOnce;
+            long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
             GC.Collect(2, GCCollectionMode.Forced, blocking: true, compacting: true);
+            Log($"settings closed: memory collected in {System.Diagnostics.Stopwatch.GetElapsedTime(t0).TotalMilliseconds:0} ms");
         };
         t.Start();
     }
