@@ -41,7 +41,7 @@ internal sealed class WindowTransparency : IDisposable
     public WindowTransparency(AppSettings settings, HotkeyRouter hotkeys)
     {
         _settings = settings;
-        _proc = OnEvent;
+        _proc = Services.IdleProfile.Wrap("transparency hook", OnEvent);
         for (int d = 0; d <= 9; d++)
         {
             int level = d;

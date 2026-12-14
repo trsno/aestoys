@@ -32,7 +32,7 @@ internal sealed class WindowPlacement : IDisposable
     public WindowPlacement(AppSettings settings)
     {
         _settings = settings;
-        _proc = OnEvent;
+        _proc = Services.IdleProfile.Wrap("placement hook", OnEvent);
         ApplySettings();
     }
 

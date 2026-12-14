@@ -1,4 +1,5 @@
 using System;
+using System.Runtime.InteropServices;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Drawing.Text;
@@ -29,13 +30,18 @@ internal sealed class DesktopIndicator : IDisposable
 
     public DesktopIndicator()
     {
-        _timer = new DispatcherTimer(TimeSpan.FromMilliseconds(150), DispatcherPriority.Normal, (_, _) => Tick(), Dispatcher.CurrentDispatcher);
+        _timer = new DispatcherTimer(FastTick, DispatcherPriority.Normal, (_, _) => Services.IdleProfile.Time("indicator timer", Tick), Dispatcher.CurrentDispatcher);
         Tick();
     }
 
     /// <summary>Redraw now (after a programmatic switch) instead of waiting for the next poll.</summary>
     public void Tick()
     {
+        // Every 150 ms while the PC is in use; once a second after 3 s without input (a gesture
+        // counts as input, and aestoys' own switches call Tick directly). Measured: this poll was
+        // most of aestoys' idle CPU.
+        var want = IdleMs() > 3000 ? SlowTick : FastTick;
+        if (_timer is not null && _timer.Interval != want) _timer.Interval = want;
         try
         {
             IntPtr tray = ShellInfo.Taskbar();
@@ -60,6 +66,17 @@ internal sealed class DesktopIndicator : IDisposable
             Draw(count, idx, r.Left, r.Top, r.Height, dpi / 96.0);
         }
         catch (Exception e) { App.Log("indicator: " + e.Message); }
+    }
+
+    private static readonly TimeSpan FastTick = TimeSpan.FromMilliseconds(150), SlowTick = TimeSpan.FromSeconds(1);
+
+    [StructLayout(LayoutKind.Sequential)] private struct LASTINPUTINFO { public uint cbSize, dwTime; }
+    [DllImport("user32.dll")] private static extern bool GetLastInputInfo(ref LASTINPUTINFO info);
+
+    private static uint IdleMs()
+    {
+        var li = new LASTINPUTINFO { cbSize = 8 };
+        return GetLastInputInfo(ref li) ? (uint)Environment.TickCount - li.dwTime : 0;
     }
 
     // AutoHotkey's Round() sends .5 away from zero; C#'s default goes to even and lands 1 px off the logo.

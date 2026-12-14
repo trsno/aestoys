@@ -41,7 +41,7 @@ internal sealed class ColorPicker : IDisposable
     {
         _settings = settings;
         _ui = Dispatcher.CurrentDispatcher;
-        _timer = new DispatcherTimer(TimeSpan.FromMilliseconds(15), DispatcherPriority.Render, (_, _) => Track(false), _ui);
+        _timer = new DispatcherTimer(TimeSpan.FromMilliseconds(15), DispatcherPriority.Render, (_, _) => Track(false), _ui) { IsEnabled = false };   // this constructor starts the timer; it runs only while in use
         hotkeys.Register(() => S.Hotkey, () => S.Enabled, Activate);
         keyboard.Add(OnKey);
         mouse.Add(OnMouse);

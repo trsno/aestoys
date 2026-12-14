@@ -52,8 +52,8 @@ internal sealed class AlwaysOnTop : IDisposable
     public AlwaysOnTop(AppSettings settings, HotkeyRouter hotkeys)
     {
         _settings = settings;
-        _proc = OnEvent;
-        _timer = new DispatcherTimer(TimeSpan.FromMilliseconds(300), DispatcherPriority.Normal, (_, _) => UpdateAll(), Dispatcher.CurrentDispatcher);
+        _proc = Services.IdleProfile.Wrap("on-top hook", OnEvent);
+        _timer = new DispatcherTimer(TimeSpan.FromMilliseconds(300), DispatcherPriority.Normal, (_, _) => Services.IdleProfile.Time("on-top timer", UpdateAll), Dispatcher.CurrentDispatcher) { IsEnabled = false };   // started while a window is pinned
         hotkeys.Register(() => S.Hotkey, () => S.Enabled, () => Toggle(Native.GetForegroundWindow()));
         hotkeys.Register(() => S.IncreaseOpacity, () => S.Enabled, () => StepOpacity(Native.GetForegroundWindow(), +10));
         hotkeys.Register(() => S.DecreaseOpacity, () => S.Enabled, () => StepOpacity(Native.GetForegroundWindow(), -10));

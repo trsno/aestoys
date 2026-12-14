@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using System.Runtime.InteropServices;
 using System.Threading;
 
@@ -77,6 +78,11 @@ internal sealed class MouseHook : IDisposable
     public void Add(MouseHandler handler)
     {
         lock (_thread) _handlers = [.. _handlers, handler];
+    }
+
+    public void Remove(MouseHandler handler)
+    {
+        lock (_thread) _handlers = [.. _handlers.Where(h => h != handler)];
     }
 
     private IntPtr Callback(int nCode, IntPtr wParam, IntPtr lParam)

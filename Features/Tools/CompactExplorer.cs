@@ -46,8 +46,8 @@ internal sealed class CompactExplorer : IDisposable
 
     public CompactExplorer()
     {
-        _proc = OnWinEvent;
-        _createProc = OnCreated;
+        _proc = Services.IdleProfile.Wrap("compact show hook", OnWinEvent);
+        _createProc = Services.IdleProfile.Wrap("compact create hook", OnCreated);
         _timer.Tick += (_, _) => Flush();
     }
 

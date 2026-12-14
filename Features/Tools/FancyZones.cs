@@ -252,8 +252,8 @@ internal sealed class FancyZones : IDisposable
     {
         _settings = settings;
         _ui = Dispatcher.CurrentDispatcher;
-        _proc = OnEvent;
-        _dragTimer = new DispatcherTimer(TimeSpan.FromMilliseconds(15), DispatcherPriority.Render, (_, _) => DragTick(), _ui);
+        _proc = Services.IdleProfile.Wrap("zones hook", OnEvent);
+        _dragTimer = new DispatcherTimer(TimeSpan.FromMilliseconds(15), DispatcherPriority.Render, (_, _) => DragTick(), _ui) { IsEnabled = false };   // this constructor starts the timer; it runs only while in use
         RefreshMonitors();
 
         hotkeys.Register(() => Hotkey.Parse("Win+Left"), () => S.Enabled && S.OverrideSnapKeys && ForegroundHasZonesSnapshot(), () => MoveByIndex(-1));
