@@ -25,6 +25,8 @@ internal static class A11y
     {
         switch (control)
         {
+            case ContentControl { Content: string text } when !string.IsNullOrWhiteSpace(text):
+                break;   // a check box or radio button that says what it is
             case ToggleButton or RangeBase or Selector or TextBox or PasswordBox:
                 Name((FrameworkElement)control, label);
                 break;

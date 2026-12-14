@@ -594,9 +594,9 @@ public sealed class ToolsPage : Page
             var p = new StackPanel();
             p.Children.Add(Cols(
                 (Field("Item", () => m.Find, v => m.Find = v), Star),
-                (Pick(TargetNames, () => (int)m.Target, v => m.Target = (MenuTarget)v), GridLength.Auto)));
+                (Pick(TargetNames, () => (int)m.Target, v => m.Target = (MenuTarget)v, "Which menus"), GridLength.Auto)));
             var where = Cols(
-                (Pick(PlaceNames, () => (int)m.Place, v => { m.Place = (MenuPlace)v; anchor.IsEnabled = v < 2; }), GridLength.Auto),
+                (Pick(PlaceNames, () => (int)m.Place, v => { m.Place = (MenuPlace)v; anchor.IsEnabled = v < 2; }, "Where it goes"), GridLength.Auto),
                 (anchor, Star));
             where.Margin = new Thickness(0, 6, 0, 0);
             p.Children.Add(where);
@@ -625,7 +625,7 @@ public sealed class ToolsPage : Page
                 (Field("Icon", () => m.Icon, v => m.Icon = v, 72), GridLength.Auto),
                 (shift, GridLength.Auto)));
             var where = Cols(
-                (Pick(PlaceNames, () => (int)m.Place, v => { m.Place = (MenuPlace)v; anchor.IsEnabled = v < 2; }), GridLength.Auto),
+                (Pick(PlaceNames, () => (int)m.Place, v => { m.Place = (MenuPlace)v; anchor.IsEnabled = v < 2; }, "Where it goes"), GridLength.Auto),
                 (anchor, Star));
             where.Margin = new Thickness(0, 6, 0, 0);
             p.Children.Add(where);
@@ -694,12 +694,14 @@ public sealed class ToolsPage : Page
     {
         var t = new Wpf.Ui.Controls.TextBox { PlaceholderText = placeholder, Text = get(), Width = width, MinWidth = 60, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 0, 6, 0) };
         t.TextChanged += (_, _) => { if (t.Text != get()) ChangedSoon(() => set(t.Text), 800); };
+        A11y.Name(t, placeholder);   // the placeholder is all the label it has
         return t;
     }
 
-    private ComboBox Pick(IReadOnlyList<string> options, Func<int> get, Action<int> set)
+    private ComboBox Pick(IReadOnlyList<string> options, Func<int> get, Action<int> set, string? name = null)
     {
         var c = new ComboBox { Width = 150, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 0, 6, 0) };
+        if (name is not null) A11y.Name(c, name);
         foreach (var o in options) c.Items.Add(o);
         c.SelectedIndex = Math.Clamp(get(), 0, options.Count - 1);
         c.SelectionChanged += (_, _) => { if (c.SelectedIndex >= 0) Changed(() => set(c.SelectedIndex)); };
