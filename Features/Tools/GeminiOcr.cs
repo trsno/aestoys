@@ -23,6 +23,8 @@ internal static class GeminiOcr
         ? ep.TrimEnd('/') + "/" : "https://generativelanguage.googleapis.com/v1beta/models/";
     private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(90) };
 
+    private static readonly TimeSpan FirstAttemptLimit = TimeSpan.FromSeconds(30), RetryLimit = TimeSpan.FromSeconds(10);
+
     /// <summary>What Gemini answers when there is no text it can read.</summary>
     public const string Unreadable = "<null>";
 
@@ -105,9 +107,11 @@ internal static class GeminiOcr
             ["generationConfig"] = new JsonObject { ["temperature"] = 0 },
         };
 
-        // Google answers 503 (model overloaded) or 500 in busy spells. The lighter model is usually
-        // less loaded, so it goes next and the chosen one gets a last retry after a pause: in the log,
-        // every read that survived a busy spell was Flash-Lite's, never an immediate retry's.
+        // Google answers 503 (model overloaded) or 500 in busy spells, sometimes only after many
+        // seconds (17 s in one). The lighter model is usually less loaded, so it goes next, and the
+        // chosen one gets a last retry after a pause. Each attempt has a time limit (30 s, then 10 s
+        // once Gemini has said it's busy); running out counts as busy, so the Windows OCR text the
+        // caller falls back to comes in seconds rather than after the 90 s HTTP timeout.
         string bodyJson = body.ToJsonString();
         model = model.Trim();
         var attempts = new System.Collections.Generic.List<(string Model, int DelayMs)> { (model, 0) };
@@ -126,8 +130,21 @@ internal static class GeminiOcr
                 Content = new StringContent(bodyJson, Encoding.UTF8, "application/json"),
             };
             req.Headers.Add("x-goog-api-key", apiKey);
-            using var res = await Http.SendAsync(req, cancel).ConfigureAwait(false);
-            json = await res.Content.ReadAsStringAsync(cancel).ConfigureAwait(false);
+            using var limit = CancellationTokenSource.CreateLinkedTokenSource(cancel);
+            limit.CancelAfter(i == 0 ? FirstAttemptLimit : RetryLimit);
+            HttpResponseMessage res;
+            try
+            {
+                res = await Http.SendAsync(req, limit.Token).ConfigureAwait(false);
+                json = await res.Content.ReadAsStringAsync(limit.Token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (!cancel.IsCancellationRequested)
+            {
+                App.Log($"text extractor: gemini {attempts[i].Model} attempt {i + 1}: no answer in {(i == 0 ? FirstAttemptLimit : RetryLimit).TotalSeconds:0} s");
+                if (i == attempts.Count - 1) throw new GeminiException("Gemini took too long", "no answer in time");
+                continue;
+            }
+            using var _ = res;
             if (res.IsSuccessStatusCode)
             {
                 model = attempts[i].Model;

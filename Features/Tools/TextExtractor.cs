@@ -174,11 +174,12 @@ internal sealed class TextExtractor : IDisposable
                 {
                     byte[] png;
                     using (var ms = new MemoryStream()) { crop.Save(ms, ImageFormat.Png); png = ms.ToArray(); }
+                    var took = System.Diagnostics.Stopwatch.StartNew();
                     var r = await GeminiOcr.ReadAsync(png, key, model, S.Gemini == GeminiOcrMode.CorrectOcr ? local ?? "" : null, S.GeminiInstructions,
                         (t, d) => _ui.BeginInvoke(() => Busy(t, d)), cts.Token);
                     text = r.Text;
                     engine = r.Model.Equals(model, StringComparison.OrdinalIgnoreCase) ? "Gemini" : "Gemini Flash-Lite";
-                    App.Log($"text extractor: read by {r.Model}");
+                    App.Log($"text extractor: read by {r.Model} in {took.ElapsedMilliseconds} ms");
                     if (text == GeminiOcr.Unreadable)
                     {
                         // Gemini says nothing is legible: trust that rather than Windows OCR's guesses.
