@@ -48,17 +48,27 @@
     <Page Remove="ShellExt\**;Native\**" />
     <EmbeddedResource Remove="Native\**" />
   </ItemGroup>
-  <!-- File Explorer add-ons: built separately and published to shellext\<build time>\ so a new build
-       never has to overwrite DLLs that Windows' preview/thumbnail hosts still have loaded. -->
+  <!-- File Explorer add-ons: built separately and published to shellext\<hash of the add-on DLL>\, so a
+       new build never has to overwrite DLLs that Windows' preview/thumbnail hosts still have loaded, and
+       an unchanged build keeps its folder (aestoys then has nothing to re-register).
+       shellext\current.txt names the folder to use. -->
   <Target Name="PublishShellExt" AfterTargets="Publish">
     <MSBuild Projects="ShellExt\aestoys.ShellExt.csproj" Targets="Restore;Build" Properties="Configuration=Release;PublishSingleFile=false;RuntimeIdentifier=win-x64" />
     <PropertyGroup>
-      <ShellExtStamp>$([System.DateTime]::Now.ToString(yyyyMMddHHmmss))</ShellExtStamp>
+      <ShellExtBin>ShellExt\bin\Release\net10.0-windows10.0.19041.0\win-x64\</ShellExtBin>
+    </PropertyGroup>
+    <GetFileHash Files="$(ShellExtBin)aestoys.ShellExt.dll" Algorithm="SHA256">
+      <Output TaskParameter="Hash" PropertyName="ShellExtHash" />
+    </GetFileHash>
+    <PropertyGroup>
+      <ShellExtName>$(ShellExtHash.Substring(0,12))</ShellExtName>
+      <ShellExtDir>$(PublishDir)shellext\$(ShellExtName)\</ShellExtDir>
     </PropertyGroup>
     <ItemGroup>
-      <ShellExtFiles Include="ShellExt\bin\Release\net10.0-windows10.0.19041.0\win-x64\**\*" Exclude="ShellExt\bin\Release\net10.0-windows10.0.19041.0\win-x64\**\*.pdb" />
+      <ShellExtFiles Include="$(ShellExtBin)**\*" Exclude="$(ShellExtBin)**\*.pdb" />
     </ItemGroup>
-    <Copy SourceFiles="@(ShellExtFiles)" DestinationFiles="@(ShellExtFiles->'$(PublishDir)shellext\$(ShellExtStamp)\%(RecursiveDir)%(Filename)%(Extension)')" />
+    <Copy Condition="!Exists('$(ShellExtDir)aestoys.ShellExt.comhost.dll')" SourceFiles="@(ShellExtFiles)" DestinationFiles="@(ShellExtFiles->'$(ShellExtDir)%(RecursiveDir)%(Filename)%(Extension)')" />
+    <WriteLinesToFile File="$(PublishDir)shellext\current.txt" Lines="$(ShellExtName)" Overwrite="true" WriteOnlyWhenDifferent="true" />
   </Target>
   <!-- Nilesoft Shell (context menu): built from Native\NilesoftShell with its build.ps1 and published
        to nilesoft\<DLL hash>\. Explorer keeps the DLL it loaded open, so a changed build lands in a

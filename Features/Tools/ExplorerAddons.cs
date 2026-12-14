@@ -50,16 +50,26 @@ internal static class ExplorerAddons
 
     [DllImport("shell32.dll")] private static extern void SHChangeNotify(int eventId, uint flags, IntPtr item1, IntPtr item2);
 
-    /// <summary>The newest add-on build next to aestoys.exe, or null when there is none (e.g. a dev build).</summary>
+    /// <summary>The add-on build next to aestoys.exe that shellext\current.txt names (folders are named
+    /// after the add-on DLL's hash, so an unchanged build keeps its folder and its registration), else the
+    /// newest one, or null when there is none (e.g. a dev build).</summary>
     public static string? ComHost()
     {
+        const string Host = "aestoys.ShellExt.comhost.dll";
         string root = Path.Combine(AppContext.BaseDirectory, "shellext");
         if (!Directory.Exists(root)) return null;
+        try
+        {
+            string named = File.ReadAllText(Path.Combine(root, "current.txt")).Trim();
+            string host = Path.Combine(root, named, Host);
+            if (named.Length > 0 && named.IndexOfAny(Path.GetInvalidFileNameChars()) < 0 && File.Exists(host)) return host;
+        }
+        catch { }
         return new DirectoryInfo(root).GetDirectories()
-            .Where(d => d.Name.Length == 14 && d.Name.All(char.IsAsciiDigit))   // build stamps (yyyyMMddHHmmss)
-            .OrderByDescending(d => d.Name, StringComparer.Ordinal)
-            .Select(d => Path.Combine(d.FullName, "aestoys.ShellExt.comhost.dll"))
-            .FirstOrDefault(File.Exists);
+            .Select(d => new FileInfo(Path.Combine(d.FullName, Host)))
+            .Where(f => f.Exists)
+            .OrderByDescending(f => f.LastWriteTimeUtc)
+            .FirstOrDefault()?.FullName;
     }
 
     /// <summary>Registers the switched-on add-ons, unregisters the rest. Safe to call repeatedly.</summary>
