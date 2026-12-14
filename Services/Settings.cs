@@ -58,6 +58,9 @@ public sealed class DesktopSettings
     /// <summary>Learned from an ordinary touchpad desktop switch: the finger count Windows uses for it,
     /// and the sign of the sideways movement that goes to the next desktop (0 = not learned yet).</summary>
     public int SwipeFingers { get; set; }
+    /// <summary>Every finger count Windows switched desktops with (bit n = n fingers): a resting
+    /// thumb or palm can make a 4-finger swipe read as 5, and Windows switches either way.</summary>
+    public int SwipeFingerMask { get; set; }
     public int SwipeNextSign { get; set; }
     /// <summary>Ctrl+Win+Shift+Left/Right takes the active window along to the previous/next desktop.</summary>
     public bool MoveWindowKeys { get; set; } = true;
