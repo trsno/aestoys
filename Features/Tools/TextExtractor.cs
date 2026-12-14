@@ -232,7 +232,8 @@ internal sealed class TextExtractor : IDisposable
             return;
         }
 
-        if (demo) App.Log($"text extractor demo: {area} -> [{engine}] {text.Replace("\n", " | ")}");
+        // What was read stays out of the log: the demo reads whatever is on screen.
+        if (demo) App.Log($"text extractor demo: {area} -> [{engine}] {text.Length} characters, {(text.Length == 0 ? 0 : text.Split('\n').Length)} lines");
         else ClipboardText.SetText(text);
         if (S.Sounds) Log("done", UiSounds.Done());
         int lines = text.Split('\n').Length;
