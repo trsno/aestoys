@@ -33,6 +33,7 @@ internal sealed class DesktopController : IDisposable
     private readonly ExplorerWatcher _watcher = new();
     private volatile bool _busy;
     private DesktopIndicator? _indicator;
+    private TouchpadSwipe? _touchpad;
 
     public DesktopController(AppSettings settings, Dispatcher dispatcher, KeyboardHook hook)
     {
@@ -53,6 +54,51 @@ internal sealed class DesktopController : IDisposable
     {
         if (_settings.Desktops.Indicator && _indicator is null) _indicator = new DesktopIndicator();
         else if (!_settings.Desktops.Indicator && _indicator is not null) { _indicator.Dispose(); _indicator = null; }
+        // Touchpad swipes only matter for wrapping around.
+        if (_settings.Desktops.WrapAround && _touchpad is null)
+        {
+            try { _touchpad = new TouchpadSwipe(); _touchpad.Ended += OnSwipe; }
+            catch (Exception e) { App.Log("touchpad: " + e.Message); }
+        }
+        else if (!_settings.Desktops.WrapAround && _touchpad is not null) { _touchpad.Dispose(); _touchpad = null; }
+    }
+
+    /// <summary>
+    /// A touchpad swipe of three or more fingers ended. Windows switches desktops with it, except past
+    /// the first or last one; then this wraps. Which swipe means "next" is learned from a switch Windows
+    /// made (the finger count and direction can be changed in Settings), so nothing happens before that.
+    /// </summary>
+    private async void OnSwipe(int fingers, double dx, double dy, int before)
+    {
+        var d = _settings.Desktops;
+        bool sideways = Math.Abs(dx) >= 0.12 && Math.Abs(dx) > 2 * Math.Abs(dy);
+        if (!sideways || before < 0) return;
+        await Task.Delay(250);   // Windows finishes its switch (or its bounce at the edge)
+        var (count, now) = VirtualDesktops.State();
+        int sign = Math.Sign(dx);
+        // Past the edge Windows can't have switched, so a wrap needn't wait longer; to learn from
+        // a switch, give Windows a little more time to record it.
+        bool wrapNow = now == before && d.SwipeNextSign != 0 && fingers == d.SwipeFingers
+            && (sign == d.SwipeNextSign ? now == count - 1 : now == 0);
+        for (int i = 0; i < 9 && now == before && !wrapNow; i++) { await Task.Delay(50); (count, now) = VirtualDesktops.State(); }
+        if (now != before)
+        {
+            // Windows switched: learn which swipe that was. (+1/-1 only: a wrap by us isn't Windows'.)
+            int step = now - before;
+            if (Math.Abs(step) == 1 && (d.SwipeFingers != fingers || d.SwipeNextSign != sign * step))
+            {
+                d.SwipeFingers = fingers;
+                d.SwipeNextSign = sign * step;
+                _settings.Save();
+                App.Log($"touchpad: {fingers}-finger swipe {(sign * step > 0 ? "right" : "left")} goes to the next desktop");
+            }
+            return;
+        }
+        if (!d.WrapAround || d.SwipeNextSign == 0 || fingers != d.SwipeFingers || _busy) return;
+        int dir = sign == d.SwipeNextSign ? 1 : -1;
+        bool edge = count >= 2 && (dir > 0 ? now == count - 1 : now == 0);
+        App.Log($"touchpad: {fingers}-finger swipe on desktop {now + 1} of {count}{(edge ? ", wrapping" : "")}");
+        if (edge) Wrap(dir);
     }
 
     public static event Action? ExplorerRestarted
@@ -310,6 +356,8 @@ internal sealed class DesktopController : IDisposable
         foreach (var hwnd in new List<IntPtr>(_bordered)) SetBorder(hwnd, false);
         _indicator?.Dispose();
         _indicator = null;
+        _touchpad?.Dispose();
+        _touchpad = null;
         _watcher.Dispose();
     }
 

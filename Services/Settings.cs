@@ -55,6 +55,10 @@ public sealed class DesktopSettings
 {
     /// <summary>Ctrl+Win+Right on the last desktop goes to the first, Ctrl+Win+Left on the first to the last.</summary>
     public bool WrapAround { get; set; } = true;
+    /// <summary>Learned from an ordinary touchpad desktop switch: the finger count Windows uses for it,
+    /// and the sign of the sideways movement that goes to the next desktop (0 = not learned yet).</summary>
+    public int SwipeFingers { get; set; }
+    public int SwipeNextSign { get; set; }
     /// <summary>Ctrl+Win+Shift+Left/Right takes the active window along to the previous/next desktop.</summary>
     public bool MoveWindowKeys { get; set; } = true;
     /// <summary>Ctrl+Win+Shift+D shows the active window on every desktop (blue border while pinned).</summary>

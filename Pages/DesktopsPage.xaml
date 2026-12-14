@@ -18,7 +18,7 @@
                     <StackPanel>
                         <TextBlock Text="Wrap around" Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
                         <TextBlock TextWrapping="Wrap" FontSize="12" Foreground="{DynamicResource TextFillColorSecondaryBrush}"
-                                   Text="Ctrl+Win+Right on the last desktop goes to the first, Ctrl+Win+Left on the first goes to the last" />
+                                   Text="Ctrl+Win+Right on the last desktop goes to the first, Ctrl+Win+Left on the first goes to the last. The touchpad swipe too, once you have switched desktops with it once (so aestoys knows which way is next)" />
                     </StackPanel>
                 </ui:CardControl.Header>
                 <ui:ToggleSwitch x:Name="WrapToggle" Checked="OnChanged" Unchecked="OnChanged" />
