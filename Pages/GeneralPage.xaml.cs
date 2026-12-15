@@ -3,6 +3,7 @@ using System.Windows;
 using System.Windows.Controls;
 using Aestoys.Services;
 using Wpf.Ui.Controls;
+using TextBlock = System.Windows.Controls.TextBlock;
 
 namespace Aestoys.Pages;
 
@@ -13,12 +14,36 @@ public partial class GeneralPage : Page
     public GeneralPage()
     {
         InitializeComponent();
-        if (Content is ScrollViewer { Content: StackPanel root }) AboutSection.AddTo(root);
+        if (Content is ScrollViewer { Content: StackPanel root })
+        {
+            root.Children.Add(ImportNote());
+            AboutSection.AddTo(root);
+        }
         SettingsStyle.Apply(this);
         var s = App.Settings;
         StartupToggle.IsChecked = s.StartWithWindows;
         AdminToggle.IsChecked = s.RunAsAdmin;
         _loading = false;
+    }
+
+    /// <summary>Where the tools' settings came from, or how to bring old settings over.</summary>
+    private static TextBlock ImportNote()
+    {
+        var t = App.Settings.Tools;
+        var from = new System.Collections.Generic.List<string>();
+        if (t.PowerToysImported) from.Add("PowerToys");
+        if (t.Clipboard.DittoImported) from.Add("Ditto");
+        if (t.Transparency.Glass2kImported) from.Add("Glass2k");
+        if (t.EyeRest.EyeRestImported) from.Add("EyeRest");
+        var note = new TextBlock
+        {
+            Text = from.Count > 0
+                ? $"Settings, layouts and history were imported from {(from.Count > 1 ? string.Join(", ", from.GetRange(0, from.Count - 1)) + " and " + from[^1] : from[0])}."
+                : "Run aestoys with --import-powertoys, --import-ditto, --import-glass2k or --import-eyerest once to bring over your old settings.",
+            FontSize = 12, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 4, 0, 8),
+        };
+        note.SetResourceReference(TextBlock.ForegroundProperty, "TextFillColorSecondaryBrush");
+        return note;
     }
 
     private void Set(bool loadingValue, ToggleSwitch toggle, bool value)

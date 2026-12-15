@@ -19,8 +19,12 @@ public partial class MainWindow : FluentWindow
         Loaded += (_, _) => Dispatcher.BeginInvoke(() => Pages.A11y.NameTemplateParts(this), System.Windows.Threading.DispatcherPriority.ApplicationIdle);
         Loaded += (_, _) => Nav.Navigate(App.StartPage?.ToLowerInvariant() switch
         {
+            "windows" or "tools" => typeof(WindowsPage),
             "desktops" => typeof(DesktopsPage),
-            "tools" => typeof(ToolsPage),
+            "taskbar" or "start" => typeof(TaskbarPage),
+            "explorer" => typeof(ExplorerPage),
+            "clipboard" or "capture" => typeof(CapturePage),
+            "awake" or "eyerest" => typeof(AwakePage),
             "general" => typeof(GeneralPage),
             "settings" or "about" => typeof(GeneralPage),
             _ => typeof(AltTabPage),

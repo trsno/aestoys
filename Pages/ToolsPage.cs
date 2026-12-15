@@ -12,10 +12,11 @@ using TextBlock = System.Windows.Controls.TextBlock;
 namespace Aestoys.Pages;
 
 /// <summary>
-/// "Utilities" settings page: one expandable card per tool with its on/off switch in the header
-/// and the main options inside. Built in code because the cards share one shape.
+/// The settings pages built in code (one per sidebar item, see CategoryPages.cs): one card per tool,
+/// its on/off switch in the header and the main options inside, grouped into titled panels.
+/// Each tool's card is one method here, so a page is a list of sections and tool calls.
 /// </summary>
-public sealed class ToolsPage : Page
+public abstract class ToolsPage : Page
 {
     private readonly StackPanel _root = new() { Margin = new Thickness(32, 24, 32, 32), MaxWidth = 900 };
     private bool _loading = true;
@@ -25,26 +26,34 @@ public sealed class ToolsPage : Page
     private static AppSettings Settings => App.Settings;
     private static ToolsSettings T => App.Settings.Tools;
 
-    public ToolsPage()
+    protected ToolsPage(string title, string intro)
     {
-        Title = "Utilities";
+        Title = title;
         var sv = new ScrollViewer { Content = _root, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
         Content = sv;
         // Scroll inside the page; without this the navigation host measures it at full height and nothing scrolls.
         ScrollViewer.SetCanContentScroll(this, false);
-        var title = new TextBlock { Text = "Utilities", FontSize = 28, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 0, 0, 6) };
-        title.SetResourceReference(TextBlock.ForegroundProperty, "TextFillColorPrimaryBrush");
-        _root.Children.Add(title);
-        var from = new List<string>();
-        if (T.PowerToysImported) from.Add("PowerToys");
-        if (T.Clipboard.DittoImported) from.Add("Ditto");
-        if (T.Transparency.Glass2kImported) from.Add("Glass2k");
-        if (T.EyeRest.EyeRestImported) from.Add("EyeRest");
-        _root.Children.Add(Note(from.Count > 0
-            ? $"Settings, layouts and history were imported from {(from.Count > 1 ? string.Join(", ", from.Take(from.Count - 1)) + " and " + from[^1] : from[0])}."
-            : "Run aestoys with --import-powertoys, --import-ditto, --import-glass2k or --import-eyerest once to bring over your old settings."));
+        var heading = new TextBlock { Text = title, FontSize = 28, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 0, 0, 6) };
+        heading.SetResourceReference(TextBlock.ForegroundProperty, "TextFillColorPrimaryBrush");
+        _root.Children.Add(heading);
+        _root.Children.Add(Note(intro));
 
-        Section("Windows");
+        // Shown again, or changed from the tray menu while shown: show the current values.
+        Loaded += (_, _) => { Sync(); App.SettingsChangedElsewhere += Sync; };
+        Unloaded += (_, _) => App.SettingsChangedElsewhere -= Sync;
+    }
+
+    private void Sync()
+    {
+        _loading = true;
+        foreach (var s in _sync) s();
+        _loading = false;
+    }
+
+    // ------------------------------------------------------------------ the tools
+
+    protected void AlwaysOnTopTool()
+    {
         Tool(SymbolRegular.Pin24, "Always On Top", $"{T.AlwaysOnTop.Hotkey} pins the active window on top with a coloured frame; {T.AlwaysOnTop.IncreaseOpacity} and {T.AlwaysOnTop.DecreaseOpacity} change its opacity",
             () => T.AlwaysOnTop.Enabled, v => T.AlwaysOnTop.Enabled = v, body =>
             {
@@ -56,7 +65,10 @@ public sealed class ToolsPage : Page
                 body.Children.Add(Switch("Play a sound", () => T.AlwaysOnTop.Sound, v => T.AlwaysOnTop.Sound = v));
                 body.Children.Add(Switch("Not while a fullscreen game runs", () => T.AlwaysOnTop.SkipInGameMode, v => T.AlwaysOnTop.SkipInGameMode = v));
             });
+    }
 
+    protected void FancyZonesTool()
+    {
         Tool(SymbolRegular.Grid24, "FancyZones", $"Hold Shift while dragging a window to drop it into a zone; Win+Left/Right moves between zones; {T.FancyZones.EditorHotkey} edits zones",
             () => T.FancyZones.Enabled, v => T.FancyZones.Enabled = v, body =>
             {
@@ -69,7 +81,10 @@ public sealed class ToolsPage : Page
                 body.Children.Add(Switch("Show zone numbers", () => T.FancyZones.ShowZoneNumbers, v => T.FancyZones.ShowZoneNumbers = v));
                 body.Children.Add(Slider("Zone opacity", 0, 100, () => T.FancyZones.HighlightOpacity, v => T.FancyZones.HighlightOpacity = v, "%"));
             });
+    }
 
+    protected void GrabAndMoveTool()
+    {
         Tool(SymbolRegular.ArrowMove24, "Grab And Move", "Hold the key and drag anywhere in a window to move it; drag with the right button to resize it",
             () => T.GrabAndMove.Enabled, v => T.GrabAndMove.Enabled = v, body =>
             {
@@ -77,10 +92,16 @@ public sealed class ToolsPage : Page
                 body.Children.Add(Switch("Right-drag resizes", () => T.GrabAndMove.ResizeWithRightButton, v => T.GrabAndMove.ResizeWithRightButton = v));
                 body.Children.Add(Switch("Not while a fullscreen game runs", () => T.GrabAndMove.SkipInGameMode, v => T.GrabAndMove.SkipInGameMode = v));
             });
+    }
 
+    protected void CropAndLockTool()
+    {
         Tool(SymbolRegular.Crop24, "Crop And Lock", $"{T.CropAndLock.ThumbnailHotkey}, then drag over the active window: the chosen part opens as its own live window",
             () => T.CropAndLock.Enabled, v => T.CropAndLock.Enabled = v, null);
+    }
 
+    protected void TransparencyTool()
+    {
         Tool(SymbolRegular.Blur24, "Window transparency", $"{T.Transparency.Modifiers}+1…9 makes the active window see-through (1 = most), {T.Transparency.Modifiers}+0 makes it solid again",
             () => T.Transparency.Enabled, v => T.Transparency.Enabled = v, body =>
             {
@@ -104,7 +125,10 @@ public sealed class ToolsPage : Page
                     }
                 }
             });
-        Section("Tools");
+    }
+
+    protected void ClipboardTool()
+    {
         Tool(SymbolRegular.ClipboardPaste24, "Clipboard history", $"{T.Clipboard.Hotkey} lists everything you've copied (text, images, files); Enter pastes, Shift+Enter pastes plain text",
             () => T.Clipboard.Enabled, v => T.Clipboard.Enabled = v, body =>
             {
@@ -138,7 +162,10 @@ public sealed class ToolsPage : Page
                 body.Children.Add(Switch("Blur what's behind the window (Acrylic)", () => T.Clipboard.Blur, v => T.Clipboard.Blur = v));
                 body.Children.Add(Note("Copies that password managers mark as private aren't saved."));
             });
+    }
 
+    protected void TextExtractorTool()
+    {
         Tool(SymbolRegular.ScanText24, "Text Extractor (OCR)", $"{T.TextExtractor.Hotkey} freezes the screens; drag around any text and it's copied. Hold Shift when letting go for one line; Esc cancels",
             () => T.TextExtractor.Enabled, v => T.TextExtractor.Enabled = v, body =>
             {
@@ -160,7 +187,10 @@ public sealed class ToolsPage : Page
                 body.Children.Add(Text("Extra instructions for Gemini (optional)", 260, () => T.TextExtractor.GeminiInstructions, v => T.TextExtractor.GeminiInstructions = v));
                 body.Children.Add(Note("With Gemini on, the selected area is sent to Google. The key is stored encrypted for your Windows account. If Gemini fails, Windows OCR is used. Gemini is told not to guess: words it can't read come out as <null>, and if nothing is readable no text is copied."));
             });
+    }
 
+    protected void ColorPickerTool()
+    {
         Tool(SymbolRegular.Eyedropper24, "Color Picker", $"{T.ColorPicker.Hotkey} picks a colour from anywhere on screen and copies it as {T.ColorPicker.CopiedFormat}",
             () => T.ColorPicker.Enabled, v => T.ColorPicker.Enabled = v, body =>
             {
@@ -170,13 +200,19 @@ public sealed class ToolsPage : Page
                 body.Children.Add(Choice("Copy as", formats, () => Math.Max(0, Array.IndexOf(formats, T.ColorPicker.CopiedFormat)), v => T.ColorPicker.CopiedFormat = formats[v]));
                 body.Children.Add(Switch("Show the colour name", () => T.ColorPicker.ShowColorName, v => T.ColorPicker.ShowColorName = v));
             });
+    }
 
+    protected void LocksmithTool()
+    {
         Tool(SymbolRegular.LockOpen24, "File Locksmith", "Right-click a file or folder > Unlock with File Locksmith to see which apps are using it",
             () => T.Locksmith.Enabled, v => T.Locksmith.Enabled = v, body =>
             {
                 body.Children.Add(Switch("Only on Shift+right-click", () => T.Locksmith.ExtendedMenuOnly, v => T.Locksmith.ExtendedMenuOnly = v));
             });
+    }
 
+    protected void AwakeTool()
+    {
         Tool(SymbolRegular.WeatherMoon24, "Awake", "Keeps the PC from sleeping; choose how long from the tray icon's Keep awake menu",
             () => T.Awake.Enabled, v => T.Awake.Enabled = v, body =>
             {
@@ -184,7 +220,10 @@ public sealed class ToolsPage : Page
                     v => { if (v == 1) App.Awake?.SetIndefinite(); else App.Awake?.SetOff(); }));
                 body.Children.Add(Switch("Keep the screen on", () => T.Awake.KeepDisplayOn, v => T.Awake.KeepDisplayOn = v));
             });
+    }
 
+    protected void ExplorerAddonsTool()
+    {
         Tool(SymbolRegular.DocumentSearch24, "File Explorer add-ons", "Preview pane and thumbnails for SVG, Markdown, source code, PDF, G-code, STL and QOI files",
             () => T.ExplorerAddons.Enabled, v => T.ExplorerAddons.Enabled = v, body =>
             {
@@ -200,6 +239,10 @@ public sealed class ToolsPage : Page
                 body.Children.Add(Choice("STL model colour", colours.Select(c => c.Item1).ToArray(), () => Math.Max(0, Array.FindIndex(colours, c => c.Item2.Equals(T.ExplorerAddons.StlColor, StringComparison.OrdinalIgnoreCase))), v => T.ExplorerAddons.StlColor = colours[v].Item2));
                 body.Children.Add(Note("They run in Windows' own preview and thumbnail hosts, not in File Explorer. Previews never load anything from the internet; links open in your browser. Thumbnails already cached by Windows update when the file changes."));
             });
+    }
+
+    protected void ContextMenuTool()
+    {
         Tool(SymbolRegular.TextBulletListLtr24, "Context menu", "File Explorer's right-click menu through Nilesoft Shell: choose which items show always, only with Shift held, or never",
             () => T.ContextMenu.Enabled, v => T.ContextMenu.Enabled = v, body =>
             {
@@ -229,6 +272,10 @@ public sealed class ToolsPage : Page
                 }));
                 body.Children.Add(Note("Changes apply on the next right-click. Hold Ctrl while right-clicking to reload by hand. Classic \"Show more options\" entries and the ones above are all in one menu. Elevated (administrator) apps' file dialogs keep Windows' own menu, since the menu is registered for your account only."));
             });
+    }
+
+    protected void FileConverterTool()
+    {
         Tool(SymbolRegular.ArrowSync24, "File Converter", "Right-click files > File Converter: convert audio, video, images and documents with your presets (Adrien Allard's File Converter, bundled)",
             () => T.FileConverter.Enabled, v => T.FileConverter.Enabled = v, body =>
             {
@@ -247,6 +294,10 @@ public sealed class ToolsPage : Page
                 body.Children.Add(ffRow);
                 body.Children.Add(Note("Presets and settings are kept in %LOCALAPPDATA%\\FileConverter, also while this is off. The menu is registered for your account only, so it needs no administrator rights. ffmpeg is gyan.dev's release \"essentials\" build, downloaded from its GitHub mirror and checked against its SHA-256; aestoys looks for a newer one once a week."));
             });
+    }
+
+    protected void WallpapersTool()
+    {
         Tool(SymbolRegular.ImageMultiple24, "Wallpapers", "A picture for each monitor and each virtual desktop, each sized its own way",
             () => T.Wallpaper.Enabled, v => T.Wallpaper.Enabled = v, body =>
             {
@@ -254,6 +305,10 @@ public sealed class ToolsPage : Page
                 body.Children.Add(Text("Colour around pictures that don't fill the screen", 100, () => T.Wallpaper.Background, v => T.Wallpaper.Background = v));
                 body.Children.Add(Note("aestoys draws one image per virtual desktop that covers all monitors, and gives it to that desktop with Windows' \"Span\" position, so Windows switches them with the desktop by itself. Windows is put in picture mode while this is on. Images are drawn again only when a picture, its sizing or the monitor layout changes; they're kept in %LOCALAPPDATA%\\aestoys\\wallpaper, with aestoys' own copy of each picture, so moving or deleting the original changes nothing. A picture for one desktop wins over \"Every desktop\"; monitors without a picture are left in the colour above. Switching this off puts each desktop's previous wallpaper back (or the solid colour, if that was what you had)."));
             });
+    }
+
+    protected void EyeRestTool()
+    {
         Tool(SymbolRegular.Eye24, "Eye rest reminders", $"Every {T.EyeRest.IntervalMinutes} minutes, a reminder to look away from the screen for 20 seconds (also in the tray menu)",
             () => T.EyeRest.Enabled, v => T.EyeRest.Enabled = v, body =>
             {
@@ -262,7 +317,10 @@ public sealed class ToolsPage : Page
                 body.Children.Add(Action("See what it looks like", "Test", () => App.Notify(Features.Tools.EyeRest.Title, Features.Tools.EyeRest.Message)));
                 body.Children.Add(Note("Nothing is shown while the PC is locked; unlocking starts the countdown again."));
             });
-        Section("Experimental");
+    }
+
+    protected void CompactExplorerTool()
+    {
         Tool(SymbolRegular.Beaker24, "Compact File Explorer", "One-row header: back, forward, up and refresh, then the commands, centred. Tabs, address bar and search are hidden",
             () => T.CompactExplorer.Enabled, v => T.CompactExplorer.Enabled = v, body =>
             {
@@ -275,21 +333,54 @@ public sealed class ToolsPage : Page
                 body.Children.Add(Switch("Hide Home in the navigation pane", () => T.CompactExplorer.HideHomeInNavigationPane, v => T.CompactExplorer.HideHomeInNavigationPane = v));
                 body.Children.Add(Note("Quick access pins move to the top of the navigation pane, and pinning or unpinning shows there right away. Explorer's main window process picks the change up when it restarts (or after signing out)."));                body.Children.Add(Note("aestoys changes File Explorer's own header from inside Explorer while aestoys runs; switching this off or quitting aestoys puts Explorer back. The header height needs Microsoft's public symbols for Windows.UI.FileExplorer.dll, downloaded once per Windows update. If they don't match, Explorer is left as it is."));
             });
-        // Shown again, or changed from the tray menu while shown: show the current values.
-        Loaded += (_, _) => { Sync(); App.SettingsChangedElsewhere += Sync; };
-        Unloaded += (_, _) => App.SettingsChangedElsewhere -= Sync;
     }
 
-    private void Sync()
+    // Virtual desktops and window placement (these were XAML cards on the old "Desktops and taskbar" page).
+    private static DesktopSettings D => App.Settings.Desktops;
+
+    protected void WrapAroundTool() => Tool(SymbolRegular.ArrowSync24, "Wrap around",
+        "Ctrl+Win+Right on the last desktop goes to the first, Ctrl+Win+Left on the first goes to the last. The touchpad swipe too, once you have switched desktops with it once (so aestoys knows which way is next)",
+        () => D.WrapAround, v => D.WrapAround = v, null);
+
+    protected void MoveWindowTool() => Tool(SymbolRegular.WindowArrowUp24, "Take the window along",
+        "Ctrl+Win+Shift+Left/Right moves the active window to the previous/next desktop and goes with it (wraps around too)",
+        () => D.MoveWindowKeys, v => D.MoveWindowKeys = v, null);
+
+    protected void PinWindowTool() => Tool(SymbolRegular.Pin24, "Show on all desktops",
+        "Ctrl+Win+Shift+D pins the active window to every desktop and back. Pinned windows get a blue border.",
+        () => D.PinKey, v => D.PinKey = v, null);
+
+    protected void IndicatorTool() => Tool(SymbolRegular.GridDots24, "Desktop indicator on the Start button",
+        "Each pane of the Windows logo is a desktop with its number; the current one stays lit. Hidden while a fullscreen app runs.",
+        () => D.Indicator, v => D.Indicator = v, null);
+
+    protected void CenterNewWindowsTool() => Tool(SymbolRegular.AlignCenterHorizontal24, "Open new windows centred",
+        "App windows open in the middle of the monitor they appear on. Dialogs, maximized windows and tabs you drag out are left alone.",
+        () => Settings.Placement.CenterNewWindows, v => Settings.Placement.CenterNewWindows = v, null);
+
+    protected void AltSpaceTool() => Tool(SymbolRegular.KeyboardTab20, "Alt+Space centres the active window",
+        "Replaces the window menu that Alt+Space normally opens",
+        () => Settings.Placement.AltSpaceCenters, v => Settings.Placement.AltSpaceCenters = v, null);
+
+    protected void DesktopDllInfo()
     {
-        _loading = true;
-        foreach (var s in _sync) s();
-        _loading = false;
+        if (Features.Desktops.VirtualDesktops.DllLoaded)
+            Info(InfoBarSeverity.Success, "Direct switching available",
+                $"Using VirtualDesktopAccessor.dll ({Features.Desktops.VirtualDesktops.DllPath}). It is checked against Windows before every jump.");
+        else
+            Info(InfoBarSeverity.Warning, "VirtualDesktopAccessor.dll not found",
+                "Wrapping still works by stepping through the desktops behind a snapshot, but moving and pinning windows need the DLL next to aestoys.exe.");
     }
+
+    protected void AdminWindowsInfo() => Info(InfoBarSeverity.Informational, "Admin windows",
+        "Windows that run as administrator can only be moved, centred or pinned while aestoys runs as administrator too (Settings page).");
+
+    protected void Info(InfoBarSeverity severity, string title, string message) =>
+        _root.Children.Add(new InfoBar { Severity = severity, Title = title, Message = message, IsOpen = true, IsClosable = false, Margin = new Thickness(0, 4, 0, 8) });
 
     // ------------------------------------------------------------------ building blocks
 
-    private void Section(string text)
+    protected void Section(string text)
     {
         var t = new TextBlock { Text = text, FontSize = 14, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 16, 0, 8) };
         t.SetResourceReference(TextBlock.ForegroundProperty, "TextFillColorPrimaryBrush");

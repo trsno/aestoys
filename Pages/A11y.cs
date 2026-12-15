@@ -1,4 +1,4 @@
-using System.Linq;
+﻿using System.Linq;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
@@ -66,13 +66,17 @@ internal static class A11y
                     "NavigationToggleButton" => "Navigation",
                     "PART_ButtonScrollUp" => "Scroll up",
                     "PART_ButtonScrollDown" => "Scroll down",
-                    _ => null,
+                    _ => f is RepeatButton { Command: { } cmd } ? ScrollLabel(cmd) : null,
                 };
                 if (label is not null) Name(f, label);
             }
             NameTemplateParts(c);
         }
     }
+
+    private static string? ScrollLabel(System.Windows.Input.ICommand cmd) =>
+        cmd == ScrollBar.LineUpCommand ? "Scroll up" : cmd == ScrollBar.LineDownCommand ? "Scroll down"
+        : cmd == ScrollBar.LineLeftCommand ? "Scroll left" : cmd == ScrollBar.LineRightCommand ? "Scroll right" : null;
 
     /// <summary>Once at startup: names the parts of WPF-UI's templates that have no text, and the
     /// control in each card after the card's header.</summary>
@@ -83,6 +87,10 @@ internal static class A11y
             if (o is Wpf.Ui.Controls.CardExpander x && x.Template?.FindName("ExpanderToggleButton", x) is FrameworkElement t && HeaderText(x.Header) is { } h)
                 Name(t, h + " settings");
         }));
+        // A page's scroll bar first shows when its content outgrows the window (e.g. after expanding a
+        // card), after the window's walk. Loaded isn't raised for template parts without a handler of
+        // their own, so this waits for the scroll bar to get a size.
+        EventManager.RegisterClassHandler(typeof(ScrollBar), FrameworkElement.SizeChangedEvent, new SizeChangedEventHandler((o, _) => NameTemplateParts((DependencyObject)o)));
         EventManager.RegisterClassHandler(typeof(Wpf.Ui.Controls.CardControl), FrameworkElement.LoadedEvent, new RoutedEventHandler((o, _) =>
         {
             if (o is Wpf.Ui.Controls.CardControl c && HeaderText(c.Header) is { } h) NameInputs(c.Content, h);

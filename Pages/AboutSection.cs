@@ -32,22 +32,16 @@ internal static class AboutSection
             "Always On Top, Awake, Color Picker, Crop And Lock, FancyZones and its editor, File Locksmith, Grab And Move, Text Extractor and the File Explorer add-ons are ports of PowerToys utilities, and aestoys imports PowerToys' settings. The colour format and colour name helpers are PowerToys code (ThirdParty\\PowerToys), including its Oklab colour maths after Björn Ottosson."),
         new("Ditto", "https://github.com/sabrogden/Ditto", "Scott Brogden and contributors", null,
             "Clipboard history keeps Ditto's database layout and saved formats, so a Ditto history imports unchanged, and its list is compact like Ditto's."),
-        new("Glass2k", null, "", null,
-            "Per-app window transparency uses Glass2k's levels and remembers windows the same way; its saved windows and hotkey import."),
-        new("EyeRest", null, "", null,
-            "Eye rest reminders follow its 20-20-20 reminders and timing; its interval and choices import."),
-        new("VirtualDesktopLoop.ahk", null, "the AutoHotkey script aestoys replaced", null,
-            "Desktop wrap-around, moving and pinning windows across desktops, the Start-button desktop indicator, centred windows and the Start launcher began there."),
         new("Windhawk: Windows 11 File Explorer Styler", "https://windhawk.net", "", null,
             "Compact File Explorer changes Explorer's header from a worker thread the way this mod does, and sizes it against the same base height."),
         new("Nilesoft Shell", "https://github.com/moudey/Shell", "Moudey (Nilesoft) and contributors", "MIT",
-            "The right-click menu (Utilities > Context menu) is Nilesoft Shell, built from source with fixes by MissinLinkk05551 (menus on monitors at negative coordinates, PR #834), loliri (no separator at the top of a menu, #836) and Jay Bee (config changes apply without restarting Explorer, #842), plus stability and expression fixes from Abdullah Masood's Nilesoft Shell Pro fork (some originally by TCNOco)."),
+            "The right-click menu (File Explorer > Context menu) is Nilesoft Shell, built from source with fixes by MissinLinkk05551 (menus on monitors at negative coordinates, PR #834), loliri (no separator at the top of a menu, #836) and Jay Bee (config changes apply without restarting Explorer, #842), plus stability and expression fixes from Abdullah Masood's Nilesoft Shell Pro fork (some originally by TCNOco)."),
     };
 
     private static readonly Credit[] Code =
     {
         new("Nilesoft Shell", "https://github.com/moudey/Shell", "Nilesoft", "MIT", "Shipped in nilesoft\\. It contains Microsoft Research Detours and plutosvg."),
-        new("File Converter", "https://github.com/Tichau/FileConverter", "Adrien Allard and contributors", "GPL-3.0", "Shipped as its own program in fileconverter\\ (Utilities > File Converter): a .NET 10 port with upstream pull requests and fixes (github.com/trsno/FileConverter, source in Native\\FileConverter). It brings FFmpeg (GPL), Ghostscript (AGPL), ImageMagick through Magick.NET (Apache-2.0), SharpShell (MIT), NetOffice (MIT) and CommunityToolkit.Mvvm (MIT)."),
+        new("File Converter", "https://github.com/Tichau/FileConverter", "Adrien Allard and contributors", "GPL-3.0", "Shipped as its own program in fileconverter\\ (File Explorer > File Converter): a .NET 10 port with upstream pull requests and fixes (github.com/trsno/FileConverter, source in Native\\FileConverter). It brings FFmpeg (GPL), Ghostscript (AGPL), ImageMagick through Magick.NET (Apache-2.0), SharpShell (MIT), NetOffice (MIT) and CommunityToolkit.Mvvm (MIT)."),
         new("VirtualDesktopAccessor", "https://github.com/Ciantic/VirtualDesktopAccessor", "Jari Pennanen (Ciantic)", "MIT", "Jumping to a desktop, moving and pinning windows. Built from current source with a small patch (ThirdParty\\VirtualDesktopAccessor)."),
         new("WPF-UI", "https://github.com/lepoco/wpfui", "lepo.co and contributors", "MIT", "The Fluent look of the settings and every window."),
         new("Markdig", "https://github.com/xoofx/markdig", "Alexandre Mutel", "BSD-2-Clause", "Markdown preview in File Explorer."),

@@ -51,7 +51,7 @@ public partial class App : Application
     internal static event Action? SettingsChangedElsewhere;
     internal static AltTabController? AltTab { get; private set; }
     internal static KeyboardHook? Hook { get; private set; }
-    /// <summary>Settings page to open first (--page alttab|desktops|general).</summary>
+    /// <summary>Settings page to open first (--page alttab|windows|desktops|taskbar|explorer|clipboard|awake|general).</summary>
     internal static string? StartPage { get; private set; }
     internal static DesktopController? Desktops { get; private set; }
     internal static WindowPlacement? Placement { get; private set; }

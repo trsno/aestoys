@@ -28,14 +28,34 @@
                         <ui:SymbolIcon Symbol="DesktopMac24" />
                     </ui:NavigationViewItem.Icon>
                 </ui:NavigationViewItem>
-                <ui:NavigationViewItem Content="Desktops and taskbar" TargetPageType="{x:Type pages:DesktopsPage}">
+                <ui:NavigationViewItem Content="Windows" TargetPageType="{x:Type pages:WindowsPage}">
+                    <ui:NavigationViewItem.Icon>
+                        <ui:SymbolIcon Symbol="WindowMultiple20" />
+                    </ui:NavigationViewItem.Icon>
+                </ui:NavigationViewItem>
+                <ui:NavigationViewItem Content="Virtual desktops" TargetPageType="{x:Type pages:DesktopsPage}">
                     <ui:NavigationViewItem.Icon>
                         <ui:SymbolIcon Symbol="TabDesktopMultiple20" />
                     </ui:NavigationViewItem.Icon>
                 </ui:NavigationViewItem>
-                <ui:NavigationViewItem Content="Utilities" TargetPageType="{x:Type pages:ToolsPage}">
+                <ui:NavigationViewItem Content="Start and taskbar" TargetPageType="{x:Type pages:TaskbarPage}">
                     <ui:NavigationViewItem.Icon>
-                        <ui:SymbolIcon Symbol="Toolbox24" />
+                        <ui:SymbolIcon Symbol="PanelBottom20" />
+                    </ui:NavigationViewItem.Icon>
+                </ui:NavigationViewItem>
+                <ui:NavigationViewItem Content="File Explorer" TargetPageType="{x:Type pages:ExplorerPage}">
+                    <ui:NavigationViewItem.Icon>
+                        <ui:SymbolIcon Symbol="FolderOpen24" />
+                    </ui:NavigationViewItem.Icon>
+                </ui:NavigationViewItem>
+                <ui:NavigationViewItem Content="Clipboard and capture" TargetPageType="{x:Type pages:CapturePage}">
+                    <ui:NavigationViewItem.Icon>
+                        <ui:SymbolIcon Symbol="ClipboardTextLtr24" />
+                    </ui:NavigationViewItem.Icon>
+                </ui:NavigationViewItem>
+                <ui:NavigationViewItem Content="Awake and eye rest" TargetPageType="{x:Type pages:AwakePage}">
+                    <ui:NavigationViewItem.Icon>
+                        <ui:SymbolIcon Symbol="WeatherMoon24" />
                     </ui:NavigationViewItem.Icon>
                 </ui:NavigationViewItem>
             </ui:NavigationView.MenuItems>
