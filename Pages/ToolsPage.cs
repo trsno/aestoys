@@ -302,8 +302,8 @@ public abstract class ToolsPage : Page
             () => T.Wallpaper.Enabled, v => T.Wallpaper.Enabled = v, body =>
             {
                 body.Children.Add(WallpaperEditor());
-                body.Children.Add(Text("Colour around pictures that don't fill the screen", 100, () => T.Wallpaper.Background, v => T.Wallpaper.Background = v));
-                body.Children.Add(Note("aestoys draws one image per virtual desktop that covers all monitors, and gives it to that desktop with Windows' \"Span\" position, so Windows switches them with the desktop by itself. Windows is put in picture mode while this is on. Images are drawn again only when a picture, its sizing or the monitor layout changes; they're kept in %LOCALAPPDATA%\\aestoys\\wallpaper, with aestoys' own copy of each picture, so moving or deleting the original changes nothing. A picture for one desktop wins over \"Every desktop\"; monitors without a picture are left in the colour above. Switching this off puts each desktop's previous wallpaper back (or the solid colour, if that was what you had)."));
+                body.Children.Add(WallpaperColour());
+                body.Children.Add(Note("A desktop's own picture wins over \"Every desktop\". aestoys keeps its own copy of each picture, so moving or deleting the original changes nothing. Switching this off brings back the wallpaper you had before."));
             });
     }
 
@@ -528,8 +528,8 @@ public abstract class ToolsPage : Page
 
     private static readonly string[] FitNames = { "Fill", "Fit", "Stretch", "Center", "Tile" };
 
-    /// <summary>One block per monitor (connected ones, then ones that only have saved pictures), each
-    /// with its pictures: which desktop, which file, how it's sized.</summary>
+    /// <summary>One block per monitor (connected ones, then ones that only have saved pictures): a
+    /// header with the monitor's name, size and an Add button, then its pictures, "Every desktop" first.</summary>
     private UIElement WallpaperEditor()
     {
         var outer = new StackPanel();
@@ -538,43 +538,79 @@ public abstract class ToolsPage : Page
             outer.Children.Clear();
             var monitors = Features.Tools.Wallpapers.Monitors();
             var ids = Features.Desktops.VirtualDesktops.DesktopIds();
-            var blocks = monitors.Select(m => (m.Id, Title: $"{m.Name}  ·  {m.Bounds.Width} × {m.Bounds.Height}", Connected: true)).ToList();
+            var blocks = monitors.Select(m => (m.Id, m.Name, Detail: $"{m.Bounds.Width} × {m.Bounds.Height}", Connected: true)).ToList();
             foreach (var r in T.Wallpaper.Rules)
                 if (!blocks.Any(b => string.Equals(b.Id, r.Monitor, StringComparison.OrdinalIgnoreCase)))
-                    blocks.Add((r.Monitor, $"{(string.IsNullOrEmpty(r.MonitorName) ? "Monitor" : r.MonitorName)}  ·  not connected", false));
+                    blocks.Add((r.Monitor, string.IsNullOrEmpty(r.MonitorName) ? "Monitor" : r.MonitorName, "not connected", false));
             if (blocks.Count == 0) { outer.Children.Add(Note("No monitors found.")); return; }
-            foreach (var (id, title, connected) in blocks)
+            int Order(WallpaperRule r)
             {
-                var h = new TextBlock { Text = title, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 12, 0, 4) };
-                h.SetResourceReference(TextBlock.ForegroundProperty, connected ? "TextFillColorPrimaryBrush" : "TextFillColorSecondaryBrush");
-                outer.Children.Add(h);
-                string name = monitors.FirstOrDefault(m => m.Id == id)?.Name ?? "";
-                foreach (var rule in T.Wallpaper.Rules.Where(r => string.Equals(r.Monitor, id, StringComparison.OrdinalIgnoreCase)).ToList())
-                    outer.Children.Add(WallpaperRow(rule, ids, Rebuild));
-                var add = new Wpf.Ui.Controls.Button { Content = "Add a picture", Icon = new SymbolIcon(SymbolRegular.Add24), Margin = new Thickness(0, 2, 0, 4) };
-                add.Click += async (_, _) =>
+                if (string.IsNullOrEmpty(r.Desktop)) return -1;
+                int i = Array.FindIndex(ids, d => string.Equals(d, r.Desktop, StringComparison.OrdinalIgnoreCase));
+                return i < 0 ? int.MaxValue : i;
+            }
+            foreach (var (id, name, detail, connected) in blocks)
+            {
+                var rules = T.Wallpaper.Rules.Where(r => string.Equals(r.Monitor, id, StringComparison.OrdinalIgnoreCase)).OrderBy(Order).ToList();
+                if (outer.Children.Count > 0)
                 {
-                    var used = T.Wallpaper.Rules.Where(r => string.Equals(r.Monitor, id, StringComparison.OrdinalIgnoreCase)).Select(r => r.Desktop ?? "").ToHashSet(StringComparer.OrdinalIgnoreCase);
-                    string desktop = !used.Contains("") ? "" : ids.FirstOrDefault(d => !used.Contains(d)) ?? "";
-                    string? file = PickImage(null);
-                    if (file is null) return;
-                    string? copy = await KeepPicture(file);
-                    if (copy is null) return;
-                    Changed(() => T.Wallpaper.Rules.Add(new WallpaperRule { Monitor = id, MonitorName = name, Desktop = desktop, Image = copy, Original = file }));
-                    Rebuild();
-                };
-                outer.Children.Add(add);
+                    var line = new Border { Height = 1, Margin = new Thickness(0, 10, 0, 0) };
+                    line.SetResourceReference(Border.BackgroundProperty, "DividerStrokeColorDefaultBrush");
+                    outer.Children.Add(line);
+                }
+                // Header: name, then size (or "not connected") in grey, and Add on the right.
+                var title = new TextBlock { VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
+                var n = new System.Windows.Documents.Run(name) { FontWeight = FontWeights.SemiBold };
+                n.SetResourceReference(System.Windows.Documents.TextElement.ForegroundProperty, connected ? "TextFillColorPrimaryBrush" : "TextFillColorSecondaryBrush");
+                var d = new System.Windows.Documents.Run("   " + detail) { FontSize = 12 };
+                d.SetResourceReference(System.Windows.Documents.TextElement.ForegroundProperty, "TextFillColorSecondaryBrush");
+                title.Inlines.Add(n);
+                title.Inlines.Add(d);
+                var head = new Grid { Margin = new Thickness(0, 10, 0, 4), MinHeight = 32 };
+                head.ColumnDefinitions.Add(new ColumnDefinition { Width = Star });
+                head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                head.Children.Add(title);
+                if (connected)
+                {
+                    var add = new Wpf.Ui.Controls.Button { Content = "Add a picture", Icon = new SymbolIcon(SymbolRegular.Add24), VerticalAlignment = VerticalAlignment.Center };
+                    System.Windows.Automation.AutomationProperties.SetName(add, "Add a picture for " + name);
+                    add.Click += async (_, _) =>
+                    {
+                        var used = T.Wallpaper.Rules.Where(r => string.Equals(r.Monitor, id, StringComparison.OrdinalIgnoreCase)).Select(r => r.Desktop ?? "").ToHashSet(StringComparer.OrdinalIgnoreCase);
+                        string desktop = !used.Contains("") ? "" : ids.FirstOrDefault(x => !used.Contains(x)) ?? "";
+                        string? file = PickImage(null);
+                        if (file is null) return;
+                        string? copy = await KeepPicture(file);
+                        if (copy is null) return;
+                        Changed(() => T.Wallpaper.Rules.Add(new WallpaperRule { Monitor = id, MonitorName = name, Desktop = desktop, Image = copy, Original = file }));
+                        Rebuild();
+                    };
+                    Grid.SetColumn(add, 1);
+                    head.Children.Add(add);
+                }
+                outer.Children.Add(head);
+                if (rules.Count == 0)
+                    outer.Children.Add(Note("No picture yet: this monitor shows the colour below."));
+                foreach (var rule in rules)
+                    outer.Children.Add(WallpaperRow(rule, ids, () => Dispatcher.BeginInvoke(Rebuild)));
             }
         }
         Rebuild();
         _sync.Add(Rebuild);
+        var wrap = new StackPanel();
+        wrap.Children.Add(outer);
+        var end = new Border { Height = 1, Margin = new Thickness(0, 10, 0, 8) };
+        end.SetResourceReference(Border.BackgroundProperty, "DividerStrokeColorDefaultBrush");
+        wrap.Children.Add(end);
         // Monitors plugged in or out while the page is open.
         void OnDisplay(object? s, EventArgs e) => Dispatcher.BeginInvoke(Rebuild);
         Microsoft.Win32.SystemEvents.DisplaySettingsChanged += OnDisplay;
         Unloaded += (_, _) => Microsoft.Win32.SystemEvents.DisplaySettingsChanged -= OnDisplay;
-        return outer;
+        return wrap;
     }
 
+    /// <summary>One picture: its thumbnail (click to change it), which desktop, how it's sized, remove.
+    /// <paramref name="rebuild"/> runs later (it replaces this row), after a remove or a desktop change.</summary>
     private UIElement WallpaperRow(WallpaperRule rule, string[] desktopIds, Action rebuild)
     {
         // Desktop: "Every desktop", then each desktop by number (and name), plus a removed one still saved.
@@ -588,21 +624,39 @@ public abstract class ToolsPage : Page
             desktops.Add((rule.Desktop!, "A removed desktop"));
         var desk = Pick(desktops.Select(d => d.Label).ToList(),
             () => desktops.FindIndex(d => string.Equals(d.Id, rule.Desktop ?? "", StringComparison.OrdinalIgnoreCase)),
-            i => rule.Desktop = desktops[i].Id);
-        desk.Width = 170;
+            i => { rule.Desktop = desktops[i].Id; rebuild(); });   // re-sorts the rows
+        desk.Width = double.NaN;
+        desk.MinWidth = 160;
         var fit = Pick(FitNames, () => (int)rule.Fit, i => rule.Fit = (WallpaperFit)i);
         fit.Width = 110;
+        desk.VerticalAlignment = fit.VerticalAlignment = VerticalAlignment.Center;
+        desk.Margin = fit.Margin = new Thickness(0, 2, 6, 2);
+        System.Windows.Automation.AutomationProperties.SetName(desk, "Which desktop");
+        System.Windows.Automation.AutomationProperties.SetName(fit, "Sizing");
 
-        var thumb = new System.Windows.Controls.Image { Width = 64, Height = 36, Stretch = Stretch.UniformToFill, Margin = new Thickness(0, 0, 8, 0), VerticalAlignment = VerticalAlignment.Center };
-        var label = new TextBlock { TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 6, 0) };
+        // The thumbnail is the "change picture" button; a missing picture shows a placeholder there.
+        var image = new System.Windows.Controls.Image { Stretch = Stretch.UniformToFill };
+        var placeholder = new SymbolIcon(SymbolRegular.ImageOff24) { FontSize = 22, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+        var face = new Border { Width = 96, Height = 54, CornerRadius = new CornerRadius(6), ClipToBounds = true };
+        face.SetResourceReference(Border.BackgroundProperty, "ControlFillColorSecondaryBrush");
+        var faceGrid = new Grid();
+        faceGrid.Children.Add(placeholder);
+        faceGrid.Children.Add(image);
+        face.Child = faceGrid;
+        face.Clip = new RectangleGeometry(new Rect(0, 0, 96, 54), 6, 6);
+        var thumb = new Wpf.Ui.Controls.Button { Content = face, Padding = new Thickness(2), Margin = new Thickness(0, 0, 12, 0), VerticalAlignment = VerticalAlignment.Center };
+        System.Windows.Automation.AutomationProperties.SetName(thumb, "Change picture");
+        var status = new TextBlock { FontSize = 12, TextWrapping = TextWrapping.Wrap, Text = "Picture missing: click the thumbnail to choose it again", Margin = new Thickness(0, 2, 0, 0) };
+        status.SetResourceReference(TextBlock.ForegroundProperty, "SystemFillColorCautionBrush");
         void Show()
         {
             string shown = string.IsNullOrEmpty(rule.Original) ? rule.Image : rule.Original;
-            label.Text = System.IO.Path.GetFileName(shown);
-            label.ToolTip = Features.Tools.Wallpapers.IsKept(rule.Image) ? $"{shown}\n(aestoys keeps its own copy)" : shown;
             bool ok = System.IO.File.Exists(rule.Image);
-            label.SetResourceReference(TextBlock.ForegroundProperty, ok ? "TextFillColorPrimaryBrush" : "SystemFillColorCriticalBrush");
-            if (!ok) { label.Text += " (missing)"; thumb.Source = null; return; }
+            thumb.ToolTip = ok ? $"{shown}\nClick to choose another picture" : $"Missing: {shown}\nClick to choose a picture";
+            status.Visibility = ok ? Visibility.Collapsed : Visibility.Visible;
+            image.Source = null;
+            placeholder.Symbol = ok ? SymbolRegular.ImageMultiple24 : SymbolRegular.ImageOff24;
+            if (!ok) return;
             // Decoded off the UI thread: a large PNG is read whole even for a small thumbnail.
             string path = rule.Image;
             _ = Task.Run(() =>
@@ -612,7 +666,7 @@ public abstract class ToolsPage : Page
                     var bi = new System.Windows.Media.Imaging.BitmapImage();
                     bi.BeginInit();
                     bi.UriSource = new Uri(path);
-                    bi.DecodePixelWidth = 128;   // a thumbnail, not the whole picture in memory
+                    bi.DecodePixelWidth = 192;   // a thumbnail, not the whole picture in memory
                     bi.CacheOption = System.Windows.Media.Imaging.BitmapCacheOption.OnLoad;
                     bi.CreateOptions = System.Windows.Media.Imaging.BitmapCreateOptions.IgnoreColorProfile;
                     bi.EndInit();
@@ -620,27 +674,49 @@ public abstract class ToolsPage : Page
                     return bi;
                 }
                 catch { return null; }
-            }).ContinueWith(t => { if (rule.Image == path) thumb.Source = t.Result; }, TaskScheduler.FromCurrentSynchronizationContext());
+            }).ContinueWith(t => { if (rule.Image == path) image.Source = t.Result; }, TaskScheduler.FromCurrentSynchronizationContext());
         }
         Show();
-        var browse = new Wpf.Ui.Controls.Button { Content = "Change…", VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 6, 0) };
-        browse.Click += async (_, _) =>
+        thumb.Click += async (_, _) =>
         {
             if (PickImage(string.IsNullOrEmpty(rule.Original) ? rule.Image : rule.Original) is not { } f) return;
             if (await KeepPicture(f) is not { } copy) return;
             Changed(() => { rule.Image = copy; rule.Original = f; });
             Show();
         };
-        var del = new Wpf.Ui.Controls.Button { Icon = new SymbolIcon(SymbolRegular.Delete24), ToolTip = "Remove", VerticalAlignment = VerticalAlignment.Center };
+        var del = new Wpf.Ui.Controls.Button { Icon = new SymbolIcon(SymbolRegular.Delete24), ToolTip = "Remove", VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(6, 0, 0, 0) };
         System.Windows.Automation.AutomationProperties.SetName(del, "Remove this picture");
         del.Click += (_, _) => { Changed(() => T.Wallpaper.Rules.Remove(rule)); rebuild(); };
-        desk.VerticalAlignment = fit.VerticalAlignment = VerticalAlignment.Center;
-        System.Windows.Automation.AutomationProperties.SetName(desk, "Which desktop");
-        System.Windows.Automation.AutomationProperties.SetName(fit, "Sizing");
-        System.Windows.Automation.AutomationProperties.SetName(browse, "Change picture");
-        var row = Cols((thumb, GridLength.Auto), (label, Star), (browse, GridLength.Auto), (desk, GridLength.Auto), (fit, GridLength.Auto), (del, GridLength.Auto));
-        row.Margin = new Thickness(0, 3, 0, 3);
+
+        var choices = new WrapPanel { Orientation = Orientation.Horizontal };
+        choices.Children.Add(desk);
+        choices.Children.Add(fit);
+        var middle = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+        middle.Children.Add(choices);
+        middle.Children.Add(status);
+        var row = Cols((thumb, GridLength.Auto), (middle, Star), (del, GridLength.Auto));
+        row.Margin = new Thickness(0, 4, 0, 4);
         return row;
+    }
+
+    /// <summary>The colour around pictures, with a swatch that follows what's typed.</summary>
+    private UIElement WallpaperColour()
+    {
+        var swatch = new Border { Width = 24, Height = 24, CornerRadius = new CornerRadius(4), BorderThickness = new Thickness(1), Margin = new Thickness(0, 0, 8, 0), VerticalAlignment = VerticalAlignment.Center };
+        swatch.SetResourceReference(Border.BorderBrushProperty, "ControlStrokeColorDefaultBrush");
+        var box = new System.Windows.Controls.TextBox { Width = 100, Text = T.Wallpaper.Background, VerticalAlignment = VerticalAlignment.Center };
+        void Paint()
+        {
+            try { swatch.Background = new SolidColorBrush((Color)ColorConverter.ConvertFromString(box.Text.Trim())); }
+            catch { swatch.Background = Brushes.Transparent; }
+        }
+        Paint();
+        box.TextChanged += (_, _) => { Paint(); if (box.Text != T.Wallpaper.Background) ChangedSoon(() => T.Wallpaper.Background = box.Text, 800); };
+        _sync.Add(() => { if (box.Text != T.Wallpaper.Background) box.Text = T.Wallpaper.Background; });
+        var p = new StackPanel { Orientation = Orientation.Horizontal };
+        p.Children.Add(swatch);
+        p.Children.Add(box);
+        return Row("Colour around pictures that don't fill the screen", p);
     }
 
     /// <summary>aestoys' copy of a picked picture, or null (with a message) when it can't be read.</summary>

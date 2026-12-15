@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Drawing2D;
@@ -116,6 +116,11 @@ public static class Wallpapers
     }
 
     /// <summary>Device path → the monitor's own name ("LG ULTRAWIDE"), for active displays.</summary>
+    /// <summary>Some monitors report their name twice over ("ARZOPAARZOPA"); keep one.</summary>
+    private static string Undoubled(string name) =>
+        name.Length >= 4 && name.Length % 2 == 0 && string.Equals(name[..(name.Length / 2)], name[(name.Length / 2)..], StringComparison.Ordinal)
+            ? name[..(name.Length / 2)] : name;
+
     private static Dictionary<string, string> MonitorNames()
     {
         var names = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
@@ -138,7 +143,7 @@ public static class Wallpapers
                 };
                 if (DisplayConfigGetDeviceInfo(ref req) == 0 && !string.IsNullOrEmpty(req.DevicePath))
                     // Laptop panels usually have no name of their own.
-                    names[req.DevicePath] = !string.IsNullOrWhiteSpace(req.FriendlyName) ? req.FriendlyName
+                    names[req.DevicePath] = !string.IsNullOrWhiteSpace(req.FriendlyName) ? Undoubled(req.FriendlyName.Trim())
                         : req.OutputTechnology is 0x80000000 or 6 or 11 or 13 ? "Built-in display" : "";   // internal, LVDS, eDP, embedded UDI
             }
         }

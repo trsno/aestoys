@@ -38,6 +38,7 @@ Each part can be turned off on the **Virtual desktops**, **Windows** or **Start 
 
 - **Desktop indicator**: the Windows logo on the Start button becomes a 2×2 desktop map. Each pane shows a desktop number and the current one stays lit. It hides while a fullscreen app runs.
 - **Centred new windows**: app windows open in the middle of the monitor they appear on.
+- **Wallpapers**: a picture for each monitor and each virtual desktop, each sized its own way (fill, fit, stretch, centre or tile). aestoys draws one image per desktop that covers all monitors and gives it to that desktop with Windows' "Span" position, so Windows switches them along with the desktop. Images are only redrawn when a picture, its sizing or the monitor layout changes. They're kept in `%LOCALAPPDATA%\aestoys\wallpaper`, along with aestoys' own copy of each picture. Switching it off puts each desktop's previous wallpaper back.
 - **Start button launcher**: rest the mouse on Start and a bar of the shortcuts in a folder (default `C:\Warez\taskbar-launcher\shortcuts`) slides out next to it.
 
 Jumping straight to a desktop, moving windows and pinning use [VirtualDesktopAccessor.dll](https://github.com/Ciantic/VirtualDesktopAccessor) (MIT), which ships next to `aestoys.exe` (see `ThirdParty/`). It relies on undocumented Windows internals, so aestoys checks it against the registry before every jump. Without the DLL, wrapping falls back to stepping through the desktops behind a still snapshot of the screen.
