@@ -14,6 +14,8 @@ Alt+Tab lists only the windows on one monitor: either the monitor with the mouse
 
   It also has settings for vertical offset, title position, background dim and blur, window size ratio, easing and duration, icon style (Classic, Overlay or None), looping method, angles, spacing and scaling.
 
+  Moving the mouse puts a thin white border on the window under it without changing the selection, so the keys still act on the centre window. The border only appears once the mouse actually moves, and a key press clears it. Clicking a window switches to it.
+
 Keys while the switcher is open:
 
 | Key | Action |
@@ -21,7 +23,8 @@ Keys while the switcher is open:
 | Alt+Tab / Alt+Shift+Tab | Next / previous window |
 | Arrow keys, mouse wheel | Move the selection |
 | Esc | Cancel |
-| Enter, release Alt, click | Switch to the selected window |
+| Enter, release Alt | Switch to the selected window |
+| Click a window | Switch to that window |
 | Q / F4 | Close the selected window |
 | D | Minimize every window on this monitor |
 | Ctrl+Alt+Tab | The normal Windows switcher (all monitors) |

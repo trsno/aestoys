@@ -61,9 +61,16 @@ internal sealed class CompositionCoverflow : ISwitcherView
     private readonly DesktopWindowTarget _target;
     private readonly ContainerVisual _root, _scene;
     private readonly SpriteVisual _backdrop, _dim, _title, _overlayIcon;
-    private readonly ShapeVisual _frame;
-    private readonly CompositionRoundedRectangleGeometry _frameGeometry;
-    private readonly CompositionSpriteShape _frameShape;
+    private readonly ShapeVisual _frame, _hoverFrame;
+    private readonly CompositionRoundedRectangleGeometry _frameGeometry, _hoverGeometry;
+    private readonly CompositionSpriteShape _frameShape, _hoverShape;
+    /// <summary>The card under the mouse (-1: none); only a border, the selection doesn't change.</summary>
+    private int _hover = -1;
+    /// <summary>Where the cursor was (client pixels) when the view opened or the selection last changed:
+    /// a "move" there is Windows reporting a still cursor, not the user moving the mouse.</summary>
+    private Native.POINT _mouseAnchor;
+    private bool _mouseMoved, _trackingLeave;
+    private int _monLeft, _monTop;
     private readonly DropShadow _titleShadow;
     private readonly CompositionEasingFunction _linear;
     private object? _queueController;
@@ -128,6 +135,12 @@ internal sealed class CompositionCoverflow : ISwitcherView
         _frameShape = _comp.CreateSpriteShape(_frameGeometry);
         _frame = _comp.CreateShapeVisual();
         _frame.Shapes.Add(_frameShape);
+        // The hover border: thinner and neutral, so it never reads as the selection.
+        _hoverGeometry = _comp.CreateRoundedRectangleGeometry();
+        _hoverShape = _comp.CreateSpriteShape(_hoverGeometry);
+        _hoverShape.StrokeBrush = _comp.CreateColorBrush(Windows.UI.Color.FromArgb(190, 255, 255, 255));
+        _hoverFrame = _comp.CreateShapeVisual();
+        _hoverFrame.Shapes.Add(_hoverShape);
 
         _root.Children.InsertAtTop(_backdrop);
         _root.Children.InsertAtTop(_dim);
@@ -155,7 +168,9 @@ internal sealed class CompositionCoverflow : ISwitcherView
         var mi = new Native.MONITORINFO { cbSize = Marshal.SizeOf<Native.MONITORINFO>() };
         Native.GetMonitorInfo(monitor, ref mi);
         var mon = mi.rcMonitor;
-        _scale = Native.GetDpiForMonitor(monitor, 0, out uint dpi, out _) == 0 ? dpi / 96.0 : 1.0;
+        _monLeft = mon.Left; _monTop = mon.Top;
+        ResetMouse();
+        _scale =Native.GetDpiForMonitor(monitor, 0, out uint dpi, out _) == 0 ? dpi / 96.0 : 1.0;
         _width = mon.Width / _scale;
         _height = mon.Height / _scale;
         _camZ = _width / 2 / Math.Tan(25 * Math.PI / 180);
@@ -194,6 +209,7 @@ internal sealed class CompositionCoverflow : ISwitcherView
         _shown = true;
         Perf.Log($"composition coverflow: shown {_nodes.Count} windows on {mon.Width}x{mon.Height} @ {_scale:0.##} in {Perf.Ms(t0):0.0} ms{(_light ? " (light)" : "")}");
         StartCaptures(mon);
+        if (System.IO.File.Exists(System.IO.Path.Combine(AppSettings.Dir, "demo-hover"))) DemoHover();
     }
 
     public void Select(int index)
@@ -201,6 +217,9 @@ internal sealed class CompositionCoverflow : ISwitcherView
         if (_nodes.Count == 0) return;
         long t0 = Perf.Now;
         _selected = index;
+        // Keyboard (or wheel): the cards slide under a still cursor, so the hover border goes until
+        // the mouse moves again.
+        ResetMouse();
         Layout(initial: false);
         UpdateCaption();
         if (Perf.Enabled) Perf.Log($"composition coverflow: select {Perf.Ms(t0):0.0} ms ({_nodes.Count} cards)");
@@ -210,6 +229,7 @@ internal sealed class CompositionCoverflow : ISwitcherView
     {
         _session++;
         _shown = false;
+        _trackingLeave = false;
         _uploadTimer.Stop();
         Native.ShowWindow(_host.Handle, 0 /* SW_HIDE */);
         ClearScene();
@@ -234,6 +254,8 @@ internal sealed class CompositionCoverflow : ISwitcherView
     {
         _textures.Clear();
         _frame.Parent?.Children.Remove(_frame);
+        _hoverFrame.Parent?.Children.Remove(_hoverFrame);
+        _hover = -1;
         _scene.Children.RemoveAll();
         foreach (var n in _nodes) n.Visual.Dispose();
         _nodes.Clear();
@@ -492,22 +514,44 @@ internal sealed class CompositionCoverflow : ISwitcherView
     // come out at a fixed on-screen width.
     private const double FrameThickness = 3, FrameGap = 7;
 
-    private void AttachFrame()
+    private const double HoverThickness = 2;
+
+    private void AttachFrame() => AttachFrame(_frame, _frameGeometry, _frameShape, _selected, FrameThickness);
+
+    private void AttachFrame(ShapeVisual frame, CompositionRoundedRectangleGeometry geometry, CompositionSpriteShape shape, int index, double thickness)
     {
-        _frame.Parent?.Children.Remove(_frame);
-        if (_selected < 0 || _selected >= _nodes.Count) return;
-        var n = _nodes[_selected];
+        frame.Parent?.Children.Remove(frame);
+        if (index < 0 || index >= _nodes.Count) return;
+        var n = _nodes[index];
         double s = Math.Max(0.01, n.To.Scale);
-        double t = FrameThickness / s, g = (FrameGap + FrameThickness) / s;
+        double t = thickness / s, g = (FrameGap + thickness) / s;
         double fw = n.W + 2 * g, fh = n.H + 2 * g;
         double corner = Math.Max(8, Math.Min(n.W, n.H) * 0.02) + FrameGap / s;
-        _frame.Size = new Vector2((float)fw, (float)fh);
-        _frame.Offset = new Vector3((float)-g, (float)-g, 0);
-        _frameGeometry.Offset = new Vector2((float)(t / 2), (float)(t / 2));
-        _frameGeometry.Size = new Vector2((float)(fw - t), (float)(fh - t));
-        _frameGeometry.CornerRadius = new Vector2((float)corner, (float)corner);
-        _frameShape.StrokeThickness = (float)t;
-        n.Visual.Children.InsertAtTop(_frame);
+        frame.Size = new Vector2((float)fw, (float)fh);
+        frame.Offset = new Vector3((float)-g, (float)-g, 0);
+        geometry.Offset = new Vector2((float)(t / 2), (float)(t / 2));
+        geometry.Size = new Vector2((float)(fw - t), (float)(fh - t));
+        geometry.CornerRadius = new Vector2((float)corner, (float)corner);
+        shape.StrokeThickness = (float)t;
+        n.Visual.Children.InsertAtTop(frame);
+    }
+
+    /// <summary>Puts the hover border on card <paramref name="index"/> (-1, or the selected card: none).</summary>
+    private void SetHover(int index)
+    {
+        if (index == _selected) index = -1;
+        if (index == _hover) return;
+        _hover = index;
+        AttachFrame(_hoverFrame, _hoverGeometry, _hoverShape, index, HoverThickness);
+        if (Perf.Enabled) Perf.Log($"composition coverflow: hover {index} (selected {_selected})");
+    }
+
+    private void ResetMouse()
+    {
+        Native.GetCursorPos(out var p);
+        _mouseAnchor = new Native.POINT { X = p.X - _monLeft, Y = p.Y - _monTop };
+        _mouseMoved = false;
+        SetHover(-1);
     }
 
     // The two layouts: the same maths as CoverflowWindow (camera distance _camZ, sizes in DIPs).
@@ -721,6 +765,74 @@ internal sealed class CompositionCoverflow : ISwitcherView
         }
     }
 
+    /// <summary>Client pixels; ignored until the cursor has actually left where it was when the view
+    /// opened or the selection changed (Windows also sends a move when a window appears under it).</summary>
+    private void OnMouseMove(int x, int y)
+    {
+        if (!_shown) return;
+        if (!_mouseMoved)
+        {
+            if (Math.Abs(x - _mouseAnchor.X) + Math.Abs(y - _mouseAnchor.Y) <= 2)
+            {
+                if (Perf.Enabled) Perf.Log($"composition coverflow: still cursor at {x},{y} ignored");
+                return;
+            }
+            _mouseMoved = true;
+        }
+        if (!_trackingLeave) _trackingLeave = _host.TrackLeave();
+        SetHover(HitTest(x / _scale, y / _scale));
+    }
+
+    private void OnMouseLeave()
+    {
+        _trackingLeave = false;
+        SetHover(-1);
+    }
+
+    /// <summary>Where card <paramref name="i"/>'s centre ends up on screen (DIPs).</summary>
+    private (double x, double y) ProjectedCentre(int i)
+    {
+        var n = _nodes[i];
+        var p = n.To;
+        double cx = _width / 2, cy = _height / 2;
+        double a = p.Angle * Math.PI / 180;
+        double lx = (n.W / 2 - (n.W / 2 + p.Pivot * n.W)) * p.Scale;
+        double wx = cx + p.X + lx * Math.Cos(a), wy = cy - p.Y, wz = p.Z - lx * Math.Sin(a);
+        double k = _camZ / (_camZ - wz);
+        return (cx + (wx - cx) * k, cy + (wy - cy) * k);
+    }
+
+    /// <summary>
+    /// With a "demo-hover" file next to the settings: no real mouse input, the move handler is called
+    /// directly. A move at the cursor's own spot (ignored), then onto the next card, then the
+    /// background, then the next card again (the demo's Tab presses then take the border away).
+    /// </summary>
+    private void DemoHover()
+    {
+        int session = _session;
+        Perf.Log("composition coverflow: hover demo");
+        int step = 0;
+        var t = new DispatcherTimer(DispatcherPriority.Normal, _dispatcher) { Interval = TimeSpan.FromMilliseconds(100) };
+        t.Tick += (_, _) =>
+        {
+            if (session != _session || _nodes.Count < 2) { t.Stop(); return; }
+            int next = (_selected + 1) % _nodes.Count;
+            var (cx, cy) = ProjectedCentre(next);
+            switch (step++)
+            {
+                case 0: OnMouseMove(_mouseAnchor.X, _mouseAnchor.Y); break;
+                case 1: OnMouseMove((int)(cx * _scale), (int)(cy * _scale)); break;
+                case 2: OnMouseMove(2, 2); break;
+                case 3: OnMouseMove((int)(cx * _scale), (int)(cy * _scale)); break;
+                case 4: { var (sx, sy) = ProjectedCentre(_selected); OnMouseMove((int)(sx * _scale), (int)(sy * _scale)); break; }
+                case 5: OnMouseMove((int)(cx * _scale), (int)(cy * _scale)); break;
+                default: t.Stop(); break;
+            }
+            Perf.Log($"composition coverflow: hover demo step {step}: hover {_hover}, selected {_selected}");
+        };
+        t.Start();
+    }
+
     private void OnClick(int x, int y)
     {
         int i = HitTest(x / _scale, y / _scale);
@@ -758,6 +870,11 @@ internal sealed class CompositionCoverflow : ISwitcherView
                     long lp = m.LParam.ToInt64();
                     _owner.OnClick((short)(lp & 0xFFFF), (short)((lp >> 16) & 0xFFFF));
                     return;
+                case 0x200:                                                                // WM_MOUSEMOVE
+                    long mp = m.LParam.ToInt64();
+                    _owner.OnMouseMove((short)(mp & 0xFFFF), (short)((mp >> 16) & 0xFFFF));
+                    return;
+                case 0x2A3: _owner.OnMouseLeave(); return;                                 // WM_MOUSELEAVE
                 case 0x20A:                                                                // WM_MOUSEWHEEL
                     _owner.Scrolled?.Invoke((short)((m.WParam.ToInt64() >> 16) & 0xFFFF) > 0 ? -1 : 1);
                     return;
@@ -765,6 +882,17 @@ internal sealed class CompositionCoverflow : ISwitcherView
             base.WndProc(ref m);
         }
 
+        /// <summary>Asks for one WM_MOUSELEAVE when the cursor leaves the window (e.g. to another monitor).</summary>
+        public bool TrackLeave()
+        {
+            var tme = new TRACKMOUSEEVENT { cbSize = Marshal.SizeOf<TRACKMOUSEEVENT>(), dwFlags = 2 /* TME_LEAVE */, hwndTrack = Handle };
+            return TrackMouseEvent(ref tme);
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct TRACKMOUSEEVENT { public int cbSize; public uint dwFlags; public IntPtr hwndTrack; public uint dwHoverTime; }
+
+        [DllImport("user32.dll")] private static extern bool TrackMouseEvent(ref TRACKMOUSEEVENT tme);
         [DllImport("user32.dll")] private static extern IntPtr LoadCursor(IntPtr hInstance, IntPtr name);
         [DllImport("user32.dll")] private static extern IntPtr SetCursor(IntPtr cursor);
     }
