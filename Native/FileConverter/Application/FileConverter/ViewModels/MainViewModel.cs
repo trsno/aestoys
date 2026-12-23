@@ -174,11 +174,28 @@ namespace FileConverter.ViewModels
 
             IConversionService conversionService = Ioc.Default.GetRequiredService<IConversionService>();
             conversionService.RemoveConversionJob(job);
+            AbandonJob(job);
 
             this.ConversionJobs.Remove(job);
             job.PropertyChanged -= this.ConversionJob_PropertyChanged;
             this.OnPropertyChanged(nameof(this.Subtitle));
             this.OnPropertyChanged(nameof(this.OverallProgress));
+        }
+
+        private static void AbandonJob(ConversionJob job)
+        {
+            // Not on the UI thread: closing Office takes a moment. A foreground thread, so it also finishes when the app closes.
+            Helpers.InstantiateThread("AbandonJob", () =>
+            {
+                try
+                {
+                    job.Abandon();
+                }
+                catch (System.Exception exception)
+                {
+                    Diagnostics.Debug.Log(exception.ToString());
+                }
+            }).Start();
         }
 
         private void Close(CancelEventArgs args)
@@ -191,6 +208,7 @@ namespace FileConverter.ViewModels
                 if (job.State == ConversionState.Ready)
                 {
                     conversionService.RemoveConversionJob(job);
+                    AbandonJob(job);
                 }
                 else if (job.State == ConversionState.InProgress)
                 {

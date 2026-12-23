@@ -40,7 +40,7 @@ namespace FileConverter.ConversionJobs
         {
             base.Cancel();
 
-            this.compressionConversionJob.Cancel();
+            this.compressionConversionJob?.Cancel();
         }
 
         protected override void Initialize()
@@ -160,6 +160,13 @@ namespace FileConverter.ConversionJobs
             this.diskDrive.Close();
 
             this.StateFlags = ConversionFlags.None;
+
+            if (this.CancelIsRequested || this.State == ConversionState.Failed)
+            {
+                // Cancelled, or the CD was ejected: don't encode half a track.
+                File.Delete(this.intermediateFilePath);
+                return;
+            }
 
             if (!File.Exists(this.intermediateFilePath))
             {

@@ -91,6 +91,12 @@ namespace FileConverter.ViewModels
                         return "The preset name can't contains the character '/'.";
                     }
 
+                    if (this.Name.Contains("\"") || this.Name.EndsWith("\\"))
+                    {
+                        // The Explorer menu passes the name between quotes.
+                        return "The preset name can't contain the character '\"' or end with '\\'.";
+                    }
+
                     if (this.Parent != null)
                     {
                         int count = this.Parent.Children.Count(node => node.Name == this.Name);

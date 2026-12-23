@@ -42,13 +42,39 @@ namespace FileConverter.ConversionJobs
                 return 1;
             }
 
+            // Through plain COM: NetOffice can't list a workbook's sheets on .NET ("Factory is not initialized").
+            // Every object is released, otherwise Excel stays alive after Quit.
             int pagesCount = 0;
-            foreach (object sheet in this.document.Sheets)
+            dynamic sheets = this.document.Sheets.UnderlyingObject;
+            int sheetsCount = sheets.Count;
+            for (int index = 1; index <= sheetsCount; index++)
             {
-                Excel.Worksheet worksheet = sheet as Excel.Worksheet;
-                if (worksheet != null)
+                object sheet = null;
+                object pageSetup = null;
+                object pages = null;
+                try
                 {
-                    pagesCount += worksheet.PageSetup.Pages.Count;
+                    sheet = sheets[index];
+                    if ((int)((dynamic)sheet).Visible == -1) // xlSheetVisible: hidden sheets aren't exported.
+                    {
+                        pageSetup = ((dynamic)sheet).PageSetup;
+                        pages = ((dynamic)pageSetup).Pages;
+                        pagesCount += (int)((dynamic)pages).Count;
+                    }
+                }
+                catch (Exception exception)
+                {
+                    Debug.Log($"Can't count the pages of sheet {index}: {exception.Message}");
+                }
+                finally
+                {
+                    foreach (object comObject in new[] { pages, pageSetup, sheet })
+                    {
+                        if (comObject != null)
+                        {
+                            System.Runtime.InteropServices.Marshal.ReleaseComObject(comObject);
+                        }
+                    }
                 }
             }
 
@@ -171,6 +197,22 @@ namespace FileConverter.ConversionJobs
             if (this.application == null)
             {
                 return;
+            }
+
+            if (this.document != null)
+            {
+                // Still open after a failure: Quit could otherwise wait for an answer nobody sees.
+                try
+                {
+                    this.document.Close(false);
+                    this.document.Dispose();
+                }
+                catch (Exception exception)
+                {
+                    Debug.Log(exception.ToString());
+                }
+
+                this.document = null;
             }
 
             Diagnostics.Debug.Log("Quit excel application via interop.");

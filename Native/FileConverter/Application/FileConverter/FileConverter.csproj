@@ -21,6 +21,9 @@
     <LangVersion>latest</LangVersion>
   </PropertyGroup>
   <ItemGroup>
+    <InternalsVisibleTo Include="aestoys.Tests" />
+  </ItemGroup>
+  <ItemGroup>
     <Reference Include="Markdown.Xaml" HintPath="..\..\Middleware\Markdown.Xaml.dll" />
     <Reference Include="Ripper" HintPath="..\..\Middleware\Ripper.dll" />
     <Reference Include="yeti.mmedia" HintPath="..\..\Middleware\yeti.mmedia.dll" />

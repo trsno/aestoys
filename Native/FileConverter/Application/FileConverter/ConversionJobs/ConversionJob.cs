@@ -206,7 +206,7 @@ namespace FileConverter.ConversionJobs
 
                 // A step of another job works on that job's input or on a temporary file: only the job itself may
                 // move or delete the source, once everything is done.
-                return this.isStepOfAnotherJob ? InputPostConversionAction.None : this.ConversionPreset.InputPostConversionAction;
+                return this.isStepOfAnotherJob || this.KeepInput ? InputPostConversionAction.None : this.ConversionPreset.InputPostConversionAction;
             }
         }
 
@@ -272,6 +272,23 @@ namespace FileConverter.ConversionJobs
             this.OutputFilePaths = step.OutputFilePaths;
         }
 
+        /// <summary>The conversion worked but reported problems with the source: don't delete or archive it.</summary>
+        internal bool KeepInput
+        {
+            get;
+            set;
+        }
+
+        /// <summary>Every file this job writes (one per page for documents).</summary>
+        internal string[] AllOutputFilePaths => this.OutputFilePaths ?? new string[0];
+
+        /// <summary>Called for a prepared job that is taken off the queue.</summary>
+        public virtual void Abandon()
+        {
+            this.CancelIsRequested = true;
+            this.ConversionFailed(Properties.Resources.ErrorCanceled);
+        }
+
         public void PrepareConversion(params string[] outputFilePaths)
         {
             try
@@ -283,6 +300,19 @@ namespace FileConverter.ConversionJobs
                 // One unreadable file must not take the whole batch down.
                 Debug.Log(exception.ToString());
                 this.ConversionFailed(Properties.Resources.ErrorDuringJobInitialization);
+            }
+
+            if (this.State == ConversionState.Failed)
+            {
+                try
+                {
+                    // It will never start: close what it opened (Office).
+                    this.Abandon();
+                }
+                catch (Exception exception)
+                {
+                    Debug.Log(exception.ToString());
+                }
             }
         }
 
@@ -645,7 +675,7 @@ namespace FileConverter.ConversionJobs
             for (int index = 0; index < this.OutputFilePaths.Length; index++)
             {
                 string outputFilePath = this.OutputFilePaths[index];
-                if (!System.IO.File.Exists(outputFilePath))
+                if (!System.IO.File.Exists(outputFilePath) || new System.IO.FileInfo(outputFilePath).Length == 0)
                 {
                     return false;
                 }

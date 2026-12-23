@@ -97,6 +97,8 @@ namespace FileConverter.ConversionJobs
                 return;
             }
 
+            this.KeepInput |= this.gifConversionJob.KeepInput;
+
             if (!string.IsNullOrEmpty(this.intermediateFilePath))
             {
                 Diagnostics.Debug.Log($"Delete intermediate file {this.intermediateFilePath}.");

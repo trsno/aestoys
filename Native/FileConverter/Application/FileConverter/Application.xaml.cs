@@ -501,6 +501,7 @@ namespace FileConverter
 
                         default:
                             Debug.LogError($"Unknown application argument: '--{parameterTitle}'.");
+                            Application.AskForShutdown();
                             return;
                     }
                 }
@@ -583,6 +584,11 @@ namespace FileConverter
                 }
 
                 this.needToRunConversionThread = true;
+            }
+            else if (!this.showSettings)
+            {
+                // Files without a preset, or only "--verbose": without a window this process would never end.
+                this.showHelp = true;
             }
         }
 

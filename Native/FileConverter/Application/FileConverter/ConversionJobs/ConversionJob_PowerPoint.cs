@@ -162,8 +162,30 @@ namespace FileConverter.ConversionJobs
                 return;
             }
 
+            if (this.document != null)
+            {
+                // Still open after a failure: Quit could otherwise wait for an answer nobody sees.
+                try
+                {
+                    this.document.Close();
+                    this.document.Dispose();
+                }
+                catch (Exception exception)
+                {
+                    Debug.Log(exception.ToString());
+                }
+
+                this.document = null;
+            }
+
             Diagnostics.Debug.Log("Quit PowerPoint application via interop.");
-            this.application.Quit();
+
+            // There is only one PowerPoint process: it may be the user's own, or another job's.
+            if (this.application.Presentations.Count == 0)
+            {
+                this.application.Quit();
+            }
+
             this.application.Dispose(); // Release the COM proxies, otherwise Office stays alive after Quit.
             this.application = null;
         }

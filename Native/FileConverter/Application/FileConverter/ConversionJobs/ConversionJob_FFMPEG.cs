@@ -545,6 +545,7 @@ namespace FileConverter.ConversionJobs
             {
                 FFMpegPass currentPass = this.ffmpegArgumentStringByPass[index];
                 string lastErrorMessage = string.Empty;
+                bool nothingEncoded = false;
 
                 this.UserState = currentPass.Name;
                 this.ffmpegProcessStartInfo.Arguments = currentPass.Arguments;
@@ -578,6 +579,7 @@ namespace FileConverter.ConversionJobs
                                 if (!string.IsNullOrEmpty(parsedErrorMessage))
                                 {
                                     lastErrorMessage = parsedErrorMessage;
+                                    nothingEncoded |= parsedErrorMessage.Contains("nothing was encoded");
                                 }
 
                                 Diagnostics.Debug.Log($"ffmpeg output: {result}");
@@ -591,11 +593,6 @@ namespace FileConverter.ConversionJobs
                             return new FFMpegExecutionResult(false, this.ErrorMessage);
                         }
 
-                        if (!string.IsNullOrEmpty(lastErrorMessage))
-                        {
-                            return new FFMpegExecutionResult(false, lastErrorMessage);
-                        }
-
                         if (exeProcess.ExitCode != 0)
                         {
                             if (string.IsNullOrEmpty(lastErrorMessage))
@@ -604,6 +601,18 @@ namespace FileConverter.ConversionJobs
                             }
 
                             return new FFMpegExecutionResult(false, lastErrorMessage);
+                        }
+
+                        if (nothingEncoded)
+                        {
+                            return new FFMpegExecutionResult(false, lastErrorMessage);
+                        }
+
+                        if (!string.IsNullOrEmpty(lastErrorMessage))
+                        {
+                            // ffmpeg got over it (a broken frame for example). The output may miss that part, so the source stays.
+                            Diagnostics.Debug.Log($"ffmpeg succeeded but reported: {lastErrorMessage}");
+                            this.KeepInput = true;
                         }
                     }
                 }
@@ -777,7 +786,7 @@ namespace FileConverter.ConversionJobs
                 }
             }
 
-            if (inputWithoutFileNames.Contains("Exiting.") || inputWithoutFileNames.Contains("Error") || inputWithoutFileNames.Contains("Unsupported dimensions") || inputWithoutFileNames.Contains("No such file or directory"))
+            if (inputWithoutFileNames.Contains("Exiting.") || inputWithoutFileNames.Contains("Error") || inputWithoutFileNames.Contains("Unsupported dimensions") || inputWithoutFileNames.Contains("nothing was encoded") || inputWithoutFileNames.Contains("No such file or directory"))
             {
                 if (inputWithoutFileNames.StartsWith("Error while decoding stream") && inputWithoutFileNames.EndsWith("Invalid data found when processing input"))
                 {

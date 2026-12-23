@@ -91,7 +91,6 @@ namespace FileConverter.Services
                 jobs[index].PrepareConversion();
             }
 
-            System.Collections.Specialized.StringCollection files = new System.Collections.Specialized.StringCollection();
             // Convert!
             Thread[] jobThreads = new Thread[this.numberOfConversionThread];
             while (true)
@@ -147,11 +146,6 @@ namespace FileConverter.Services
                             }
                         }
 
-                        if (!files.Contains(conversionJob.OutputFilePath))
-                        {
-                            files.Add(conversionJob.OutputFilePath);
-                        }
-
                         break;
                     }
                 }
@@ -159,7 +153,16 @@ namespace FileConverter.Services
                 Thread.Sleep(50);
             }
 
-            // Copy the output files to the clipboard
+            // Copy the output files to the clipboard: every page, of the conversions that worked.
+            System.Collections.Specialized.StringCollection files = new System.Collections.Specialized.StringCollection();
+            foreach (ConversionJob job in this.GetConversionJobsSnapshot())
+            {
+                if (job.State == ConversionState.Done)
+                {
+                    files.AddRange(job.AllOutputFilePaths);
+                }
+            }
+
             if (this.settingsService.Settings.CopyFilesInClipboardAfterConversion && files.Count > 0)
             {
                 Thread clipboardThread = Helpers.InstantiateThread("CopyFilesToClipboardThread", this.CopyFilesToClipboard);

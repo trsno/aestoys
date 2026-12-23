@@ -62,6 +62,14 @@ namespace FileConverter.ConversionJobs
             this.ReleaseOfficeApplicationInstanceIfNeeded();
         }
 
+        public override void Abandon()
+        {
+            base.Abandon();
+
+            // The document was opened to count its pages; nothing else would close this hidden Office.
+            this.ReleaseOfficeApplicationInstanceIfNeeded();
+        }
+
         protected abstract void InitializeOfficeApplicationInstanceIfNecessary();
 
         protected abstract void ReleaseOfficeApplicationInstanceIfNeeded();

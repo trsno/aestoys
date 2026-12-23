@@ -174,6 +174,22 @@ namespace FileConverter.ConversionJobs
                 return;
             }
 
+            if (this.document != null)
+            {
+                // Still open after a failure: Quit could otherwise wait for an answer nobody sees.
+                try
+                {
+                    this.document.Close(false);
+                    this.document.Dispose();
+                }
+                catch (Exception exception)
+                {
+                    Debug.Log(exception.ToString());
+                }
+
+                this.document = null;
+            }
+
             Diagnostics.Debug.Log("Quit word application via interop.");
             this.application.Quit();
             this.application.Dispose(); // Release the COM proxies, otherwise Office stays alive after Quit.
