@@ -136,3 +136,23 @@ pub fn load() -> Vec<Rule> {
     }
     rules
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn matches(selector: &str, chain: &[Ident]) -> bool {
+        Selector::parse(selector).matches(chain)
+    }
+
+    #[test]
+    fn selectors() {
+        let chain = [("Microsoft.UI.Xaml.Controls.Grid", "Root"), ("Microsoft.UI.Xaml.Controls.Border", ""), ("App.Header", "Top")];
+        for yes in ["Grid", "#Root", "Grid#Root", "Microsoft.UI.Xaml.Controls.Grid", "Border>Grid", "Header#Top>Border>Grid#Root"] {
+            assert!(matches(yes, &chain), "{yes}");
+        }
+        for no in ["Border", "#Top", "Grid#Other", "Controls.Grid", "Header>Grid", "Window>Header>Border>Grid"] {
+            assert!(!matches(no, &chain), "{no}");
+        }
+    }
+}

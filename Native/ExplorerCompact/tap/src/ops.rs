@@ -46,6 +46,16 @@ pub unsafe fn chain(vts: &IVisualTreeService2, handle: InstanceHandle) -> (&'sta
     (sources, std::slice::from_raw_parts(values as *const PropertyChainValue, pc as usize))
 }
 
+/// Logs the properties of an element (a `?selector` line in rules.txt).
+pub unsafe fn dump(vts: &IVisualTreeService2, handle: InstanceHandle, what: &str) {
+    let (sources, values) = chain(vts, handle);
+    crate::log(&format!("properties of {what} ({}):", values.len()));
+    for v in values {
+        let source = sources.get(v.PropertyChainIndex as usize).map(|s| s.Source).unwrap_or(-1);
+        crate::log(&format!("  {} = {} : {} (source {source})", bstr_to_string(v.PropertyName), bstr_to_string(v.ValueType), bstr_to_string(v.Value)));
+    }
+}
+
 /// The effective (first) chain entry for `property`.
 unsafe fn find(vts: &IVisualTreeService2, handle: InstanceHandle, property: &str) -> Option<(PropertyChainValue, i32)> {
     let (sources, values) = chain(vts, handle);

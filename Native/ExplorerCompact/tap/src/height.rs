@@ -109,7 +109,10 @@ unsafe fn try_install(data: &str) -> Result<(), String> {
 
     ORIGINAL.store(target, Ordering::Release);
     let mut old = PAGE_PROTECTION_FLAGS(0);
-    VirtualProtect(slot as *const c_void, 8, PAGE_READWRITE, &mut old).map_err(|e| format!("VirtualProtect: {e}"))?;
+    VirtualProtect(slot as *const c_void, 8, PAGE_READWRITE, &mut old).map_err(|e| {
+        ORIGINAL.store(0, Ordering::Release);   // not installed: a later injection tries again
+        format!("VirtualProtect: {e}")
+    })?;
     slot.write(hook as GetDesiredSize as usize);
     let mut ignored = PAGE_PROTECTION_FLAGS(0);
     let _ = VirtualProtect(slot as *const c_void, 8, old, &mut ignored);

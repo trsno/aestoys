@@ -8,6 +8,19 @@
 
 mod symbols;
 
+// The TAP's rule matching is tested from here: a test program of the DLL itself needs version 6 of
+// Windows' common controls, which only a program with a manifest gets.
+#[cfg(test)]
+#[allow(dead_code)]
+#[path = "../../tap/src/rules.rs"]
+mod rules;
+#[cfg(test)]
+fn data_dir() -> &'static str {
+    "."
+}
+#[cfg(test)]
+fn log(_: &str) {}
+
 use std::path::{Path, PathBuf};
 
 use windows::core::{GUID, HRESULT, HSTRING, PCWSTR};
@@ -30,48 +43,45 @@ fn wide_to_string(w: &[u16]) -> String {
     String::from_utf16_lossy(&w[..len])
 }
 
-/// Full path of the module `name` loaded in `pid`.
-fn find_module(pid: u32, name: &str) -> Option<PathBuf> {
+/// Name and path of every module loaded in `pid`. An error isn't "none": attaching to a process
+/// that has the TAP already would put a second copy in it.
+fn modules(pid: u32) -> Result<Vec<(String, PathBuf)>, String> {
     unsafe {
-        let snap: HANDLE = CreateToolhelp32Snapshot(TH32CS_SNAPMODULE, pid).ok()?;
-        let mut me = MODULEENTRY32W { dwSize: std::mem::size_of::<MODULEENTRY32W>() as u32, ..Default::default() };
-        let mut found = None;
-        if Module32FirstW(snap, &mut me).is_ok() {
-            loop {
-                if wide_to_string(&me.szModule).eq_ignore_ascii_case(name) {
-                    found = Some(PathBuf::from(wide_to_string(&me.szExePath)));
-                    break;
-                }
-                if Module32NextW(snap, &mut me).is_err() {
-                    break;
+        // The snapshot fails while the process is loading or unloading a DLL: try again.
+        let mut tries = 0;
+        let snap: HANDLE = loop {
+            match CreateToolhelp32Snapshot(TH32CS_SNAPMODULE, pid) {
+                Ok(s) => break s,
+                Err(e) if tries >= 10 => return Err(format!("can't list its modules: {e}")),
+                Err(_) => {
+                    tries += 1;
+                    std::thread::sleep(std::time::Duration::from_millis(20));
                 }
             }
+        };
+        let mut me = MODULEENTRY32W { dwSize: std::mem::size_of::<MODULEENTRY32W>() as u32, ..Default::default() };
+        let mut all = Vec::new();
+        let mut more = Module32FirstW(snap, &mut me).is_ok();
+        while more {
+            all.push((wide_to_string(&me.szModule), PathBuf::from(wide_to_string(&me.szExePath))));
+            more = Module32NextW(snap, &mut me).is_ok();
         }
         let _ = CloseHandle(snap);
-        found
+        if all.is_empty() { Err("can't list its modules".into()) } else { Ok(all) }
     }
 }
 
-/// Paths of TAP DLLs already loaded in `pid` (staged as `tap-<hash>.dll`).
-fn loaded_taps(pid: u32) -> Vec<PathBuf> {
-    unsafe {
-        let Ok(snap) = CreateToolhelp32Snapshot(TH32CS_SNAPMODULE, pid) else { return Vec::new() };
-        let mut me = MODULEENTRY32W { dwSize: std::mem::size_of::<MODULEENTRY32W>() as u32, ..Default::default() };
-        let mut found = Vec::new();
-        if Module32FirstW(snap, &mut me).is_ok() {
-            loop {
-                let name = wide_to_string(&me.szModule).to_ascii_lowercase();
-                if name.starts_with("tap-") && name.ends_with(".dll") {
-                    found.push(PathBuf::from(wide_to_string(&me.szExePath)));
-                }
-                if Module32NextW(snap, &mut me).is_err() {
-                    break;
-                }
-            }
-        }
-        let _ = CloseHandle(snap);
-        found
-    }
+/// Full path of the module `name` loaded in `pid`.
+fn find_module(pid: u32, name: &str) -> Option<PathBuf> {
+    modules(pid).ok()?.into_iter().find(|(n, _)| n.eq_ignore_ascii_case(name)).map(|(_, path)| path)
+}
+
+/// Whether a TAP DLL is already loaded in `pid` (staged as `tap-<hash>.dll`).
+fn has_tap(pid: u32) -> Result<bool, String> {
+    Ok(modules(pid)?.iter().any(|(n, _)| {
+        let n = n.to_ascii_lowercase();
+        n.starts_with("tap-") && n.ends_with(".dll")
+    }))
 }
 
 /// Copies the TAP DLL to a content-stamped name in `<data>\bin`, so a copy
@@ -84,8 +94,13 @@ fn stage_tap_dll(data: &Path) -> Result<PathBuf, String> {
     let dir = data.join("bin");
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let dst = dir.join(format!("tap-{hash:016x}.dll"));
-    if !dst.exists() {
-        std::fs::write(&dst, &bytes).map_err(|e| e.to_string())?;
+    // Compared, not just looked for: a crash or full disk can leave half a DLL under the name.
+    if std::fs::read(&dst).ok().as_deref() != Some(&bytes[..]) {
+        let tmp = dir.join(format!("tap-{hash:016x}.{}.part", std::process::id()));
+        std::fs::write(&tmp, &bytes).and_then(|_| std::fs::rename(&tmp, &dst)).map_err(|e| {
+            let _ = std::fs::remove_file(&tmp);
+            e.to_string()
+        })?;
     }
     Ok(dst)
 }
@@ -192,10 +207,19 @@ fn main() {
         // Reconnecting a window's diagnostics endpoint invalidates everything
         // the TAP holds for it, so a process that has the TAP is left alone:
         // the TAP attaches that process's new windows itself.
-        if !loaded_taps(pid).is_empty() && !force {
-            println!("pid {pid}: already attached");
-            total += 1;
-            continue;
+        if !force {
+            match has_tap(pid) {
+                Ok(false) => {}
+                Ok(true) => {
+                    println!("pid {pid}: already attached");
+                    total += 1;
+                    continue;
+                }
+                Err(e) => {
+                    println!("pid {pid}: {e}");
+                    continue;
+                }
+            }
         }
         let dll = &dll;
         match inject(pid, &data, dll, dump, max) {

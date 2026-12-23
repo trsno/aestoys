@@ -198,24 +198,40 @@ pub fn resolve(image: &Path, data: &Path) -> Result<HookInfo, String> {
     let dir: PathBuf = data.join("symbols").join(&id);
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
 
-    let cache = dir.join("hook.txt");
-    let fn_rva = match std::fs::read_to_string(&cache).ok().and_then(|s| u32::from_str_radix(s.trim(), 16).ok()) {
-        Some(rva) => rva,
-        None => {
-            let pdb = dir.join(&pdb_name);
-            if !pdb.exists() {
-                println!("downloading {pdb_name} ({id})");
-                download(&format!("{SYMBOL_SERVER}/{pdb_name}/{id}/{pdb_name}"), &pdb)?;
-            }
-            let rva = symbol_rva(image, &dir, METHOD)?;
-            let _ = std::fs::write(&cache, format!("{rva:x}"));
-            rva
-        }
+    let one_slot = |rva: u32| match pe.pointer_slots(rva).as_slice() {
+        [slot] => Ok(*slot),
+        slots => Err(format!("expected exactly 1 vtable slot for {METHOD}, found {}", slots.len())),
     };
-
-    let slots = pe.pointer_slots(fn_rva);
-    if slots.len() != 1 {
-        return Err(format!("expected exactly 1 vtable slot for {METHOD}, found {}", slots.len()));
+    let cache = dir.join("hook.txt");
+    if let Some(fn_rva) = std::fs::read_to_string(&cache).ok().and_then(|s| u32::from_str_radix(s.trim(), 16).ok()) {
+        if let Ok(slot_rva) = one_slot(fn_rva) {
+            return Ok(HookInfo { identity, fn_rva, slot_rva });
+        }
+        // Damaged (a crash or full disk while it was written): look it up again.
+        let _ = std::fs::remove_file(&cache);
     }
-    Ok(HookInfo { identity, fn_rva, slot_rva: slots[0] })
+
+    let pdb = dir.join(&pdb_name);
+    let fetch = || {
+        println!("downloading {pdb_name} ({id})");
+        download(&format!("{SYMBOL_SERVER}/{pdb_name}/{id}/{pdb_name}"), &pdb)
+    };
+    // A symbol file that doesn't work may be damaged: get it again, but not at every new window.
+    let old = std::fs::metadata(&pdb).and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).is_some_and(|age| age.as_secs() > 3600);
+    if !pdb.exists() {
+        fetch()?;
+    }
+    let find = || symbol_rva(image, &dir, METHOD).and_then(|rva| one_slot(rva).map(|slot| (rva, slot)));
+    let (fn_rva, slot_rva) = match find() {
+        Err(_) if old => {
+            fetch()?;
+            find()?
+        }
+        found => found?,
+    };
+    let tmp = dir.join(format!("hook.{}.part", std::process::id()));
+    if std::fs::write(&tmp, format!("{fn_rva:x}")).is_ok() {
+        let _ = std::fs::rename(&tmp, &cache);
+    }
+    Ok(HookInfo { identity, fn_rva, slot_rva })
 }

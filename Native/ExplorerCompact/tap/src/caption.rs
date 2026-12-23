@@ -85,10 +85,11 @@ unsafe fn title_bar(root: HWND) -> *mut c_void {
 }
 
 /// Sets the caption button height option (STANDARD or TALL) of a top-level Explorer window.
-pub unsafe fn set_height_option(root: HWND, option: i32) {
+/// False when that didn't work (its title bar may not be ready yet).
+pub unsafe fn set_height_option(root: HWND, option: i32) -> bool {
     let bar = title_bar(root);
     if bar.is_null() {
-        return;
+        return false;
     }
     if option == STANDARD {
         // Back to Explorer's own title bar: undo extending, height and colours at once.
@@ -96,7 +97,7 @@ pub unsafe fn set_height_option(root: HWND, option: i32) {
         let hr = reset(bar);
         release(bar);
         log(&format!("caption buttons: back to stock ({hr:?})"));
-        return;
+        return hr.is_ok();
     }
     let get_extends: unsafe extern "system" fn(*mut c_void, *mut u8) -> HRESULT = std::mem::transmute(slot(bar, SLOT_GET_EXTENDS));
     let mut extends = 0u8;
@@ -120,7 +121,7 @@ pub unsafe fn set_height_option(root: HWND, option: i32) {
     release(bar);
     if bar2.is_null() {
         log("caption buttons: no IAppWindowTitleBar2");
-        return;
+        return false;
     }
     let get_opt: unsafe extern "system" fn(*mut c_void, *mut i32) -> HRESULT = std::mem::transmute(slot(bar2, SLOT_GET_HEIGHT_OPTION));
     let put_opt: unsafe extern "system" fn(*mut c_void, i32) -> HRESULT = std::mem::transmute(slot(bar2, SLOT_PUT_HEIGHT_OPTION));
@@ -129,6 +130,7 @@ pub unsafe fn set_height_option(root: HWND, option: i32) {
     let hr = if was != option { put_opt(bar2, option) } else { HRESULT(0) };
     release(bar2);
     log(&format!("caption buttons: extends {extends} -> 1 ({ext_hr:?}), height option {was} -> {option} ({hr:?})"));
+    ext_hr.is_ok() && hr.is_ok()
 }
 
 // A boxed, always-transparent Windows.UI.Color (IReference<Color>): the title bar

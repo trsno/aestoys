@@ -65,21 +65,35 @@ pub(crate) fn data_dir() -> &'static str {
     DATA_DIR.get().map(String::as_str).unwrap_or(".")
 }
 
-static LOG: Mutex<Option<std::fs::File>> = Mutex::new(None);
+/// The open log and how much is in it.
+static LOG: Mutex<Option<(std::fs::File, u64)>> = Mutex::new(None);
+const LOG_MAX: u64 = 1 << 20;
 
 pub(crate) fn log(msg: &str) {
     let Ok(mut guard) = LOG.lock() else { return };
+    // Keep logs small: past 1 MB the log becomes .old and a new one starts.
+    let full = guard.as_ref().is_some_and(|(_, size)| *size > LOG_MAX);
+    if full {
+        *guard = None;
+    }
     if guard.is_none() {
         let dir = format!("{}\\logs", data_dir());
         let _ = std::fs::create_dir_all(&dir);
         let path = format!("{dir}\\tap-{}.log", std::process::id());
-        // Keep logs small: start over once a file passes 1 MB.
-        let big = std::fs::metadata(&path).map(|m| m.len() > 1 << 20).unwrap_or(false);
-        *guard = std::fs::OpenOptions::new().create(true).append(!big).write(true).truncate(big).open(path).ok();
+        let mut size = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
+        if size > LOG_MAX {
+            size = if std::fs::rename(&path, format!("{path}.old")).is_ok() { 0 } else { size };
+        }
+        // (Couldn't be renamed: start over in place.)
+        let over = size > LOG_MAX;
+        let file = std::fs::OpenOptions::new().create(true).append(!over).write(true).truncate(over).open(path).ok();
+        *guard = file.map(|f| (f, if over { 0 } else { size }));
     }
-    if let Some(f) = guard.as_mut() {
+    if let Some((f, size)) = guard.as_mut() {
         let tid = unsafe { GetCurrentThreadId() };
-        let _ = writeln!(f, "[{tid}] {msg}");
+        let line = format!("[{tid}] {msg}\n");
+        let _ = f.write_all(line.as_bytes());
+        *size += line.len() as u64;
     }
 }
 
@@ -179,10 +193,54 @@ fn thread_alive(tid: u32) -> bool {
     }
 }
 
+/// Whether `hwnd` is still the message window made on thread `tid`. Windows destroys it with its
+/// thread and gives the id to a new thread later, so this tells the two apart.
+fn is_message_window_of(hwnd: isize, tid: u32) -> bool {
+    let hwnd = HWND(hwnd as *mut c_void);
+    unsafe { IsWindow(hwnd).as_bool() && GetWindowThreadProcessId(hwnd, None) == tid }
+}
+
+/// Whether the UI thread `tid` (that thread, not an earlier one with its id) is being watched.
+fn is_watched(tid: u32) -> bool {
+    map(&mut THREADS.lock().unwrap()).get(&tid).is_some_and(|(hwnd, _, _)| is_message_window_of(*hwnd, tid))
+}
+
+/// Forgets everything about UI threads that have ended (their windows were closed), so a new thread
+/// that gets the same id starts clean. XAML objects are leaked, not released: they belong to a
+/// thread that no longer exists.
+fn purge_ended_threads() {
+    // Held throughout, so a new thread with a purged id can't register (see ensure_thread) in between.
+    let mut threads = THREADS.lock().unwrap();
+    let threads = map(&mut threads);
+    let ended: Vec<u32> = threads.iter().filter(|(tid, (hwnd, _, _))| !is_message_window_of(*hwnd, **tid)).map(|(tid, _)| *tid).collect();
+    if !ended.is_empty() {
+        let mut gone = Vec::new();
+        map(&mut ELEMENTS.lock().unwrap()).retain(|h, e| {
+            let keep = !ended.contains(&e.thread);
+            if !keep {
+                gone.push(*h);
+            }
+            keep
+        });
+        for h in &gone {
+            std::mem::forget(map(&mut APPLIED.lock().unwrap()).remove(h));
+            map(&mut PENDING.lock().unwrap()).remove(h);
+        }
+        map(&mut CONTROL_RECTS.lock().unwrap()).retain(|tid, _| !ended.contains(tid));
+        map(&mut CONNECTED.lock().unwrap()).retain(|_, (tid, _)| !ended.contains(tid));
+        threads.retain(|tid, _| !ended.contains(tid));
+        log(&format!("forgot {} ended UI thread(s), {} element(s)", ended.len(), gone.len()));
+    }
+    let exists = |h: &isize| unsafe { IsWindow(HWND(*h as *mut c_void)).as_bool() };
+    map(&mut CAPTION.lock().unwrap()).retain(|h, _| exists(h));
+    map(&mut REGIONS.lock().unwrap()).retain(|h, _| exists(h));
+}
+
 fn endpoint_in_use(name: &str) -> bool {
-    match map(&mut CONNECTED.lock().unwrap()).get(name) {
-        Some(&(0, since)) => since.elapsed() < std::time::Duration::from_secs(10),
-        Some(&(tid, _)) => thread_alive(tid),
+    let entry = map(&mut CONNECTED.lock().unwrap()).get(name).copied();
+    match entry {
+        Some((0, since)) => since.elapsed() < std::time::Duration::from_secs(10),
+        Some((tid, _)) => is_watched(tid) || thread_alive(tid),
         None => false,
     }
 }
@@ -192,6 +250,10 @@ type InitializeXamlDiagnosticsEx = unsafe extern "system" fn(PCWSTR, u32, PCWSTR
 /// Calls InitializeXamlDiagnosticsEx for every endpoint; already watched
 /// threads are skipped by SetSite. Returns how many connected.
 unsafe fn attach_endpoints() -> u32 {
+    // One at a time: two windows opened together would both connect to an endpoint, and the second
+    // connection invalidates the first. The caller polls, so it can skip a round.
+    static ATTACHING: Mutex<()> = Mutex::new(());
+    let Ok(_one) = ATTACHING.try_lock() else { return 0 };
     let Ok(udk) = GetModuleHandleW(w!("Microsoft.Internal.FrameworkUdk.dll")) else { return 0 };
     let Some(proc_addr) = GetProcAddress(udk, windows::core::s!("InitializeXamlDiagnosticsEx")) else { return 0 };
     let ixde: InitializeXamlDiagnosticsEx = std::mem::transmute(proc_addr);
@@ -207,6 +269,8 @@ unsafe fn attach_endpoints() -> u32 {
         if endpoint_in_use(&ep) {
             continue;
         }
+        // What is left of an earlier connection would look like this one's.
+        map(&mut CONNECTED.lock().unwrap()).remove(&ep);
         let name = HSTRING::from(ep.as_str());
         let init = HSTRING::from(format!("{base};ep={ep}"));
         if ixde(PCWSTR(name.as_ptr()), pid, PCWSTR(empty.as_ptr()), PCWSTR(dll.as_ptr()), CLSID_TAP, PCWSTR(init.as_ptr())).is_ok() {
@@ -220,11 +284,6 @@ unsafe fn attach_endpoints() -> u32 {
     ok
 }
 
-/// Number of UI threads this TAP watches.
-fn watched_threads() -> usize {
-    map(&mut THREADS.lock().unwrap()).len()
-}
-
 unsafe extern "system" fn on_window_created(_: HWINEVENTHOOK, _: u32, hwnd: HWND, id_object: i32, _: i32, _: u32, _: u32) {
     if id_object != 0 {
         return;
@@ -234,18 +293,23 @@ unsafe extern "system" fn on_window_created(_: HWINEVENTHOOK, _: u32, hwnd: HWND
     if String::from_utf16_lossy(&class[..n]) != "Microsoft.UI.Content.DesktopChildSiteBridge" {
         return;
     }
+    guard("ended threads", (), purge_ended_threads);
     // The endpoint appears some time after the XAML host window (up to a
     // second or more on a cold start): poll every 50 ms, for up to 3 s, until
-    // a new thread is being watched, so the window is attached as soon as it can be.
-    std::thread::spawn(|| {
+    // this window's thread is being watched, so the window is attached as soon as it can be.
+    let window = hwnd.0 as isize;
+    std::thread::spawn(move || {
         guard("self attach", (), || unsafe {
-            let before = watched_threads();
             // (The first try waits 150 ms: attaching sooner ran into Explorer still building the header.)
             for i in 0..60 {
                 std::thread::sleep(std::time::Duration::from_millis(if i == 0 { 150 } else { 50 }));
+                let tid = GetWindowThreadProcessId(HWND(window as *mut c_void), None);
+                if tid == 0 || is_watched(tid) {
+                    return;   // closed again, or attached
+                }
                 attach_endpoints();
                 std::thread::sleep(std::time::Duration::from_millis(20));
-                if watched_threads() > before {
+                if is_watched(tid) {
                     return;
                 }
             }
@@ -357,6 +421,9 @@ unsafe fn apply_element(vts: &IVisualTreeService2, diag: &IXamlDiagnostics, hand
         if only.is_some_and(|o| !o.contains(&index)) || !rule.selector.matches(&chain) {
             continue;
         }
+        if matches!(rule.action, rules::Action::DumpProperties) && only.is_none() {
+            ops::dump(vts, handle, &format!("{ty}#{name}"));
+        }
         if let rules::Action::Set { property, value_type, value } = &rule.action {
             match ops::resolve(vts, handle, property).and_then(|(h, p)| ops::set(vts, diag, h, p, value_type, value)) {
                 Ok(change) => changes.push(change),
@@ -376,8 +443,8 @@ unsafe fn apply_element(vts: &IVisualTreeService2, diag: &IXamlDiagnostics, hand
             SetTimer(HWND(*hwnd as *mut c_void), RELAYOUT_TIMER, 30, None);
         }
     }
-    let mut pending = PENDING.lock().unwrap();
-    let pending = map(&mut pending);
+    let mut guard = PENDING.lock().unwrap();
+    let pending = map(&mut guard);
     if retry.is_empty() {
         pending.remove(&handle);
         return;
@@ -391,6 +458,7 @@ unsafe fn apply_element(vts: &IVisualTreeService2, diag: &IXamlDiagnostics, hand
         return;
     }
     pending.insert(handle, (retry, tries));
+    drop(guard);   // purge_ended_threads takes THREADS first
     if let Some((hwnd, _, _)) = map(&mut THREADS.lock().unwrap()).get(&GetCurrentThreadId()) {
         SetTimer(HWND(*hwnd as *mut c_void), RETRY_TIMER, 100, None);
     }
@@ -526,10 +594,20 @@ pub(crate) fn thread_has_layout() -> bool {
     if !ACTIVE.load(Ordering::Acquire) {
         return false;
     }
+    thread_local!(static LAST: std::cell::Cell<bool> = const { std::cell::Cell::new(false) });
     let tid = unsafe { GetCurrentThreadId() };
-    let (Ok(mut applied), Ok(mut elements)) = (APPLIED.try_lock(), ELEMENTS.try_lock()) else { return false };
-    let elements = map(&mut elements);
-    map(&mut applied).keys().any(|h| elements.get(h).is_some_and(|e| e.thread == tid))
+    // Explorer calls in here from anywhere, so never wait for good; another window's thread
+    // holds these for microseconds. Still busy: the answer from last time.
+    for _ in 0..200 {
+        if let (Ok(mut applied), Ok(mut elements)) = (APPLIED.try_lock(), ELEMENTS.try_lock()) {
+            let elements = map(&mut elements);
+            let has = map(&mut applied).keys().any(|h| elements.get(h).is_some_and(|e| e.thread == tid));
+            LAST.set(has);
+            return has;
+        }
+        std::thread::yield_now();
+    }
+    LAST.get()
 }
 
 /// `lparam` points to a bool set when a drag window is newly subclassed.
@@ -558,21 +636,42 @@ unsafe extern "system" fn subclass_scaffold(hwnd: HWND, lparam: LPARAM) -> BOOL 
 static TALL_CAPTION: AtomicBool = AtomicBool::new(true);
 /// Per window: caption buttons tall, and with which theme's colours (so the timer only redoes changes).
 static CAPTION: Mutex<Option<HashMap<isize, (bool, bool)>>> = Mutex::new(None);
+/// Per window: failed tries in a row (its title bar may not be ready yet; not tried forever).
+static CAPTION_FAILS: Mutex<Option<HashMap<isize, u32>>> = Mutex::new(None);
+const CAPTION_TRIES: u32 = 10;
 
 /// Caption buttons as tall as the header (48 DIP, the only taller size Windows offers) while
 /// the layout is on, else stock. Re-done when the light/dark app theme changes.
 unsafe fn sync_caption_buttons(root: HWND) {
     let tall = ACTIVE.load(Ordering::Acquire) && TALL_CAPTION.load(Ordering::Acquire);
     let light = tall && caption::light_theme();
-    let mut cache = CAPTION.lock().unwrap();
-    let cache = map(&mut cache);
+    let key = root.0 as isize;
     // A window never touched that should stay stock is left alone.
-    let had = cache.get(&(root.0 as isize)).copied().unwrap_or((false, false));
-    if had == (tall, light) {
+    let had = map(&mut CAPTION.lock().unwrap()).get(&key).copied();
+    if had.unwrap_or((false, false)) == (tall, light) {
         return;
     }
-    caption::set_height_option(root, if tall { caption::TALL } else { caption::STANDARD });
-    cache.insert(root.0 as isize, (tall, light));
+    // Noted before the call and without holding the lock: the change makes Explorer lay the window
+    // out again, which can come back here.
+    map(&mut CAPTION.lock().unwrap()).insert(key, (tall, light));
+    if caption::set_height_option(root, if tall { caption::TALL } else { caption::STANDARD }) {
+        map(&mut CAPTION_FAILS.lock().unwrap()).remove(&key);
+        return;
+    }
+    let fails = {
+        let mut all = CAPTION_FAILS.lock().unwrap();
+        let n = map(&mut all).entry(key).or_insert(0);
+        *n += 1;
+        *n
+    };
+    if fails < CAPTION_TRIES {
+        // Again at the next check (once a second).
+        let mut cache = CAPTION.lock().unwrap();
+        match had {
+            Some(h) => map(&mut cache).insert(key, h),
+            None => map(&mut cache).remove(&key),
+        };
+    }
 }
 
 /// Whether an element sits in the navigation buttons or the command bar, and
@@ -753,7 +852,7 @@ unsafe fn update_region(scaffold: HWND) {
         return;
     }
     let region = CreateRectRgn(0, 0, size.right - size.left, size.bottom - size.top);
-    for r in holes.iter().filter(|r| r.left >= 0) {
+    for r in &holes[..holes.len() - 1] {   // the last one is the window's size
         let hole = CreateRectRgn(r.left, r.top, r.right, r.bottom);
         CombineRgn(region, region, hole, RGN_DIFF);
         let _ = DeleteObject(hole);
@@ -870,8 +969,12 @@ unsafe extern "system" fn scaffold_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lp
         return answer;
     }
     if msg == WM_NCDESTROY {
-        map(&mut REGIONS.lock().unwrap()).remove(&(hwnd.0 as isize));
-        map(&mut CAPTION.lock().unwrap()).remove(&(GetAncestor(hwnd, GA_ROOT).0 as isize));
+        guard("drag window gone", (), || {
+            let root = GetAncestor(hwnd, GA_ROOT).0 as isize;
+            map(&mut REGIONS.lock().unwrap()).remove(&(hwnd.0 as isize));
+            map(&mut CAPTION.lock().unwrap()).remove(&root);
+            map(&mut CAPTION_FAILS.lock().unwrap()).remove(&root);
+        });
         let _ = RemoveWindowSubclass(hwnd, Some(scaffold_proc), id);
     }
     DefSubclassProc(hwnd, msg, wparam, lparam)
@@ -933,9 +1036,10 @@ fn this_module() -> HMODULE {
 /// receive on/off messages, and a timer to relayout once the tree is in.
 unsafe fn ensure_thread(vts: &IVisualTreeService2, diag: &IXamlDiagnostics) {
     let tid = GetCurrentThreadId();
-    if map(&mut THREADS.lock().unwrap()).contains_key(&tid) {
+    if is_watched(tid) {
         return;
     }
+    purge_ended_threads();   // an earlier thread may have had this id
     static REGISTER: Once = Once::new();
     let instance = this_module();
     REGISTER.call_once(|| {
@@ -1061,6 +1165,7 @@ fn start_watching(site: &IUnknown) -> Result<()> {
     }
 
     // One watcher per UI thread: the dispatcher identifies the thread.
+    let mut seen_dispatcher = 0usize;
     unsafe {
         let mut dispatcher = std::ptr::null_mut();
         if diag.GetDispatcher(&mut dispatcher).is_ok() && !dispatcher.is_null() {
@@ -1069,6 +1174,7 @@ fn start_watching(site: &IUnknown) -> Result<()> {
             if let Some(ep) = param(&init, "ep") {
                 map(&mut CONNECTED.lock().unwrap()).entry(ep.to_string()).or_insert((0, std::time::Instant::now()));
             }
+            seen_dispatcher = raw;
             let mut seen = DISPATCHERS.lock().unwrap();
             if seen.contains(&raw) {
                 return Ok(());
@@ -1099,6 +1205,7 @@ fn start_watching(site: &IUnknown) -> Result<()> {
     let cb: IVisualTreeServiceCallback = watcher.cast()?;
     let cb_raw = SendPtr(cb.into_raw());
     let vts_raw = SendPtr(vts.into_raw());
+    let ep = param(&init, "ep").unwrap_or("").to_string();
 
     // Advising on the SetSite thread can hang in Advising::RunOnUIThread, so
     // do it from a worker thread (as the Windhawk File Explorer Styler does).
@@ -1109,6 +1216,12 @@ fn start_watching(site: &IUnknown) -> Result<()> {
             let hr = vts.AdviseVisualTreeChange(cb_raw.0);
             if hr.is_err() {
                 log(&format!("AdviseVisualTreeChange {:#010x}", hr.0 as u32));
+                // Nothing arrived through this connection: let the next poll make a new one.
+                let mut connected = CONNECTED.lock().unwrap();
+                if map(&mut connected).get(&ep).is_some_and(|(tid, _)| *tid == 0) {
+                    map(&mut connected).remove(&ep);
+                    DISPATCHERS.lock().unwrap().retain(|d| *d != seen_dispatcher);
+                }
             }
             // The callback stays registered for the life of the process.
             std::mem::forget(vts);
