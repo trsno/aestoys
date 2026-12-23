@@ -78,7 +78,6 @@ namespace FileConverter.ConversionJobs
                 }
             }
 
-            System.Runtime.InteropServices.Marshal.ReleaseComObject((object)sheets);
             this.ReleaseAfterCounting();
 
             // Chart sheets and empty or hidden sheets make this an estimate: the pdf has the real number of pages.
