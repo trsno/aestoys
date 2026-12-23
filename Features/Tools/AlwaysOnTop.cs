@@ -39,6 +39,7 @@ internal sealed class AlwaysOnTop : IDisposable
         public bool WasTopmost;
         public double Scale = 1;   // of the monitor it was last drawn on   // on top by itself before pinning (Task Manager, a video pop-out): stays so after unpinning
         public bool Alpha;   // we changed its opacity
+        public (uint Key, byte Alpha, uint Flags)? Own;   // its own transparency, from before we did
     }
 
     private readonly AppSettings _settings;
@@ -145,7 +146,9 @@ internal sealed class AlwaysOnTop : IDisposable
             Native.SetWindowLongPtr(hwnd, Native.GWL_EXSTYLE, (IntPtr)(ex | WS_EX_LAYERED));
             p.WeAddedLayered = true;
         }
-        SetLayeredWindowAttributes(hwnd, 0, (byte)(next * 255 / 100), 2 /* LWA_ALPHA */);
+        else if (!p.Alpha && GetLayeredWindowAttributes(hwnd, out uint k, out byte own, out uint f)) p.Own = (k, own, f);
+        uint keyed = p.Own is { } o ? o.Flags & 1 /* LWA_COLORKEY */ : 0;
+        SetLayeredWindowAttributes(hwnd, p.Own?.Key ?? 0, (byte)(next * 255 / 100), 2 /* LWA_ALPHA */ | keyed);
         p.Alpha = true;
         if (S.Sound) Play(delta > 0 ? "Windows Hardware Insert.wav" : "Windows Hardware Remove.wav");
     }
@@ -153,7 +156,8 @@ internal sealed class AlwaysOnTop : IDisposable
     private static void RestoreAlpha(Pinned p)
     {
         if (!p.Alpha) return;
-        SetLayeredWindowAttributes(p.Hwnd, 0, 255, 2);
+        if (p.Own is { Flags: not 0 } o) SetLayeredWindowAttributes(p.Hwnd, o.Key, o.Alpha, o.Flags);
+        else SetLayeredWindowAttributes(p.Hwnd, 0, 255, 2);
         if (p.WeAddedLayered)
         {
             long ex = Native.GetWindowLongPtr(p.Hwnd, Native.GWL_EXSTYLE).ToInt64();
