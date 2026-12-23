@@ -142,13 +142,14 @@ internal sealed class TouchpadSwipe : IDisposable
     {
         if (_devices.TryGetValue(handle, out var known)) return known;
         Device? dev = null;
+        IntPtr pre = IntPtr.Zero;
         try
         {
             uint size = 0;
             GetRawInputDeviceInfo(handle, RIDI_PREPARSEDDATA, IntPtr.Zero, ref size);
             if (size > 0)
             {
-                var pre = Marshal.AllocHGlobal((int)size);
+                pre = Marshal.AllocHGlobal((int)size);
                 if (GetRawInputDeviceInfo(handle, RIDI_PREPARSEDDATA, pre, ref size) == unchecked((uint)-1)) { Marshal.FreeHGlobal(pre); }
                 else
                 {
@@ -178,7 +179,7 @@ internal sealed class TouchpadSwipe : IDisposable
                 }
             }
         }
-        catch (Exception e) { App.Log("touchpad: device: " + e.Message); dev = null; }
+        catch (Exception e) { App.Log("touchpad: device: " + e.Message); if (dev is not null) Marshal.FreeHGlobal(pre); dev = null; }
         _devices[handle] = dev;
         return dev;
     }

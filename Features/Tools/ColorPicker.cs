@@ -367,7 +367,7 @@ internal static class ClipboardText
     /// <summary>False if another app kept the clipboard open all along: the text is not on it then.</summary>
     public static bool SetText(string text)
     {
-        for (int i = 0; i < 10; i++)
+        for (int i = 0; i < 2; i++)   // each try already waits about a second inside WPF, on the UI thread
         {
             try { System.Windows.Clipboard.SetDataObject(text, true); return true; }
             catch { System.Threading.Thread.Sleep(30); }

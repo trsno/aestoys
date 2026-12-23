@@ -172,8 +172,7 @@ internal sealed class TextExtractor : IDisposable
             {
                 try
                 {
-                    byte[] png;
-                    using (var ms = new MemoryStream()) { crop.Save(ms, ImageFormat.Png); png = ms.ToArray(); }
+                    byte[] png = await Task.Run(() => { using var ms = new MemoryStream(); crop.Save(ms, ImageFormat.Png); return ms.ToArray(); });
                     var took = System.Diagnostics.Stopwatch.StartNew();
                     var r = await GeminiOcr.ReadAsync(png, key, model, S.Gemini == GeminiOcrMode.CorrectOcr ? local ?? "" : null, S.GeminiInstructions,
                         (t, d) => _ui.BeginInvoke(() => Busy(t, d)), cts.Token);

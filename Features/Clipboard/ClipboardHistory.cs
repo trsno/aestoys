@@ -288,6 +288,7 @@ internal sealed class ClipboardHistory : IDisposable
                 IntPtr mem = GlobalAlloc(GMEM_MOVEABLE, (UIntPtr)Math.Max(1, f.Data.Length));
                 if (mem == IntPtr.Zero) continue;
                 IntPtr p = GlobalLock(mem);
+                if (p == IntPtr.Zero) { GlobalFree(mem); continue; }
                 Marshal.Copy(f.Data, 0, p, f.Data.Length);
                 GlobalUnlock(mem);
                 if (SetClipboardData(id, mem) == IntPtr.Zero) GlobalFree(mem);   // on success the clipboard owns it
