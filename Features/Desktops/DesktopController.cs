@@ -373,11 +373,26 @@ internal sealed class DesktopController : IDisposable
     {
         private static readonly uint TaskbarCreated = Win32.RegisterWindowMessage("TaskbarCreated");
         public static event Action? Restarted;
-        public ExplorerWatcher() : base(clickThrough: true) { }
+        private readonly uint _explorer = TaskbarProcess();
+
+        public ExplorerWatcher() : base(clickThrough: true)
+        {
+            // Running as administrator, Windows would keep Explorer's broadcast from us.
+            if (TaskbarCreated != 0) ChangeWindowMessageFilterEx(Handle, TaskbarCreated, 1 /* MSGFLT_ALLOW */, IntPtr.Zero);
+        }
+
+        [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern bool ChangeWindowMessageFilterEx(IntPtr hwnd, uint message, uint action, IntPtr status);
+
+        private static uint TaskbarProcess()
+        {
+            Native.GetWindowThreadProcessId(ShellInfo.Taskbar(), out uint pid);
+            return pid;
+        }
 
         protected override bool OnMessage(ref Forms.Message m)
         {
-            if (TaskbarCreated != 0 && (uint)m.Msg == TaskbarCreated) Restarted?.Invoke();
+            // Also sent when the main monitor's scaling changes: then it's still the same Explorer.
+            if (TaskbarCreated != 0 && (uint)m.Msg == TaskbarCreated && (_explorer == 0 || TaskbarProcess() != _explorer)) Restarted?.Invoke();
             return false;
         }
     }
