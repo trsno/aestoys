@@ -418,7 +418,7 @@ internal sealed class StartLauncher : IDisposable
         var item = _items[i];
         try
         {
-            Process.Start(new ProcessStartInfo(item.Target) { Arguments = item.Args ?? "", UseShellExecute = true });
+            using var started = Process.Start(new ProcessStartInfo(item.Target) { Arguments = item.Args ?? "", UseShellExecute = true });
         }
         catch (Exception e) { App.Log("launcher: " + e.Message); }
     }

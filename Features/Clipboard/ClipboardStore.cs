@@ -76,14 +76,15 @@ internal sealed class ClipboardStore : IDisposable
         }
     }
 
-    /// <summary>Newest first; <paramref name="search"/> matches anywhere in the text, case-insensitive.</summary>
+    /// <summary>Newest first; <paramref name="search"/> matches anywhere in the text, case-insensitive.
+    /// Only the start of each text is read (ClipItem.Preview shows at most 20,000 characters): clips can be megabytes.</summary>
     public List<ClipRow> List(string? search, int limit)
     {
         lock (_lock)
         {
             using var c = _db.CreateCommand();
             c.CommandText = """
-                SELECT m.lID, m.lDate, m.mText, m.lDontAutoDelete,
+                SELECT m.lID, m.lDate, substr(m.mText, 1, 20001), m.lDontAutoDelete,
                        EXISTS(SELECT 1 FROM Data d WHERE d.lParentID = m.lID AND d.strClipBoardFormat IN ('CF_DIB','PNG','CF_BITMAP')),
                        EXISTS(SELECT 1 FROM Data d WHERE d.lParentID = m.lID AND d.strClipBoardFormat = 'CF_HDROP')
                 FROM Main m
@@ -310,9 +311,9 @@ internal sealed class ClipboardStore : IDisposable
         using var c = _db.CreateCommand();
         c.CommandText = """
             DELETE FROM Data WHERE lParentID IN (SELECT lID FROM Main WHERE bIsGroup = 0 AND ifnull(lDontAutoDelete,0) = 0
-                AND lID NOT IN (SELECT lID FROM Main WHERE bIsGroup = 0 ORDER BY clipOrder DESC LIMIT $max));
+                AND lID NOT IN (SELECT lID FROM Main WHERE bIsGroup = 0 AND ifnull(lDontAutoDelete,0) = 0 ORDER BY clipOrder DESC LIMIT $max));
             DELETE FROM Main WHERE bIsGroup = 0 AND ifnull(lDontAutoDelete,0) = 0
-                AND lID NOT IN (SELECT lID FROM Main WHERE bIsGroup = 0 ORDER BY clipOrder DESC LIMIT $max);
+                AND lID NOT IN (SELECT lID FROM Main WHERE bIsGroup = 0 AND ifnull(lDontAutoDelete,0) = 0 ORDER BY clipOrder DESC LIMIT $max);
             """;
         c.Parameters.AddWithValue("$max", max);
         c.ExecuteNonQuery();

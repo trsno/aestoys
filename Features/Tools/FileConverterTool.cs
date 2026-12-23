@@ -61,9 +61,16 @@ public static class FileConverterTool
         if (firstTime) RunQuiet("--post-install-init");   // default presets, as the installer does
         CleanOldBuilds(dll);
         // ffmpeg.exe isn't shipped: fetch it when missing, and look for a newer build once a week.
-        if (!File.Exists(Ffmpeg) || DateTime.Now - s.FfmpegChecked > TimeSpan.FromDays(7))
+        // Apply runs on every settings change: after a failed try (no internet), not again for an hour.
+        if ((!File.Exists(Ffmpeg) || DateTime.Now - s.FfmpegChecked > TimeSpan.FromDays(7))
+            && (_ffmpegTried == 0 || Environment.TickCount64 - _ffmpegTried > 3_600_000))
+        {
+            _ffmpegTried = Math.Max(1, Environment.TickCount64);
             _ = UpdateFfmpegAsync(settings, quiet: File.Exists(Ffmpeg));
+        }
     }
+
+    private static long _ffmpegTried;   // Environment.TickCount64 of the last automatic try, 0 = none
 
     // ------------------------------------------------------------------ ffmpeg
 
@@ -145,7 +152,8 @@ public static class FileConverterTool
             string old = Ffmpeg + ".old";
             try { File.Delete(old); } catch { }
             if (File.Exists(Ffmpeg)) File.Move(Ffmpeg, old, true);   // renaming works while it runs
-            File.Move(tmpExe, Ffmpeg);
+            try { File.Move(tmpExe, Ffmpeg); }
+            catch when (File.Exists(old)) { File.Move(old, Ffmpeg); throw; }   // keep the working copy
             try { File.Delete(old); } catch { }
             File.WriteAllText(FfmpegVersionFile, latest);
             App.Log($"file converter: ffmpeg {have ?? "(none)"} -> {latest}");
@@ -193,7 +201,8 @@ public static class FileConverterTool
             using (c.CreateSubKey(@"Implemented Categories\{62C8FE65-4EBB-45e7-B440-6E39B2CDBF29}")) { }
             using var inproc = c.CreateSubKey("InprocServer32");
             if (!string.Equals(inproc.GetValue("CodeBase") as string, codeBase, StringComparison.OrdinalIgnoreCase)) changed = true;
-            foreach (var key in new[] { inproc, inproc.CreateSubKey(version) })
+            using var versioned = inproc.CreateSubKey(version);
+            foreach (var key in new[] { inproc, versioned })
             {
                 key.SetValue("Class", ClassName);
                 key.SetValue("Assembly", assembly);

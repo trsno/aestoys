@@ -139,10 +139,11 @@ internal static class GCode
             int type = BitConverter.ToUInt16(f, p), compression = BitConverter.ToUInt16(f, p + 2);
             int size = BitConverter.ToInt32(f, p + 4);
             int header = 8;
+            if (compression != 0 && p + 12 > f.Length) yield break;
             if (compression != 0) { size = BitConverter.ToInt32(f, p + 8); header = 12; }
             int paramSize = type == 5 ? 6 : 2;
             int dataStart = p + header + paramSize;
-            if (size < 0 || dataStart + size > f.Length) yield break;
+            if (size < 0 || size > f.Length - dataStart) yield break;   // not dataStart + size: that can overflow
             if (type == 5 && compression == 0) yield return f[dataStart..(dataStart + size)];
             if (type == 1) yield break;   // G-code blocks follow the thumbnails; nothing more to find
             p = dataStart + size + checksum;

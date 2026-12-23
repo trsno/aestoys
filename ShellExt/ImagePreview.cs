@@ -72,8 +72,16 @@ internal static class Bitmaps
     /// <summary>SkiaSharp bitmap (any format) to a System.Drawing bitmap.</summary>
     public static Bitmap FromSkia(SKBitmap src)
     {
-        using var converted = src.ColorType == SKColorType.Bgra8888 && src.AlphaType == SKAlphaType.Premul
-            ? null : src.Copy(SKColorType.Bgra8888);
+        SKBitmap? premul = null;
+        if (src.ColorType != SKColorType.Bgra8888 || src.AlphaType == SKAlphaType.Unpremul)
+        {
+            // Not Copy(colorType): that keeps unpremultiplied alpha (QOI), which PArgb would show too bright.
+            premul = new SKBitmap(new SKImageInfo(src.Width, src.Height, SKColorType.Bgra8888, SKAlphaType.Premul));
+            using var canvas = new SKCanvas(premul);
+            canvas.Clear(SKColors.Transparent);
+            canvas.DrawBitmap(src, 0, 0);
+        }
+        using var converted = premul;
         var s = converted ?? src;
         var bmp = new Bitmap(s.Width, s.Height, PixelFormat.Format32bppPArgb);
         var data = bmp.LockBits(new Rectangle(0, 0, s.Width, s.Height), ImageLockMode.WriteOnly, PixelFormat.Format32bppPArgb);
@@ -112,7 +120,7 @@ public sealed class SvgPreview : PreviewHandlerBase, IInitializeWithStream
     protected override Control CreatePreview()
     {
         using var svg = new SKSvg();
-        using (var ms = new MemoryStream(Data)) svg.Load(ms);
+        using (var ms = new MemoryStream(Data)) svg.Load(ms, Render.SvgOptions);
         var pic = svg.Picture ?? throw new InvalidDataException("not a valid SVG");
         var r = pic.CullRect;
         // Render large enough to stay sharp in a big preview pane.

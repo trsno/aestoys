@@ -191,7 +191,6 @@ internal sealed class FancyZones : IDisposable
                 return new List<int> { captured.OrderByDescending(i => (long)zones[i].Width * zones[i].Height).First() };
             case OverlapAlgorithm.ClosestCenter:
             {
-                const int sensitivity = 75;
                 var best = captured.OrderBy(i =>
                 {
                     var z = zones[i];

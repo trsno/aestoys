@@ -56,7 +56,7 @@ internal sealed class Awake : IDisposable
         S.ExpiresAt = expiresUtc;
         if (expiresUtc is { } e && mode == AwakeMode.Timed)
         {
-            var span = e - DateTime.UtcNow;
+            var span = TimeSpan.FromMinutes(Math.Round((e - DateTime.UtcNow).TotalMinutes));   // a moment has passed: 59:59.9 is an hour
             S.IntervalHours = (int)span.TotalHours;
             S.IntervalMinutes = span.Minutes;
         }

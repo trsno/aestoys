@@ -137,7 +137,7 @@ internal sealed class AlwaysOnTop : IDisposable
         long ex = Native.GetWindowLongPtr(hwnd, Native.GWL_EXSTYLE).ToInt64();
         int current = 100;
         if ((ex & WS_EX_LAYERED) != 0 && GetLayeredWindowAttributes(hwnd, out _, out byte a, out uint flags) && (flags & 2) != 0)
-            current = a * 100 / 255;
+            current = (a * 100 + 127) / 255;   // rounded: 90 % is stored as 229, which would read back as 89
         int next = Math.Clamp(current + delta, 20, 100);
         if (next == current) return;
         if ((ex & WS_EX_LAYERED) == 0)

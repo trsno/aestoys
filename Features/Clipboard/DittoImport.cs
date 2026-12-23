@@ -33,6 +33,7 @@ internal static class DittoImport
         {
             using (var existing = new ClipboardStore(target))
                 if (existing.Count() > 0) return $"aestoys already has {existing.Count()} clips; not overwriting them";
+            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();   // a pooled connection keeps the file open
             foreach (var f in new[] { target, target + "-wal", target + "-shm" }) if (File.Exists(f)) File.Delete(f);
         }
 

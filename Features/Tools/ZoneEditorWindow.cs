@@ -160,8 +160,8 @@ internal sealed class ZoneEditorWindow : Window
         grip.DragStarted += (_, _) => Select(zone);
         grip.DragDelta += (_, e) =>
         {
-            zone.Width = Math.Clamp(zone.Width + e.HorizontalChange, 60, ActualWidth - Canvas.GetLeft(zone));
-            zone.Height = Math.Clamp(zone.Height + e.VerticalChange, 60, ActualHeight - Canvas.GetTop(zone));
+            zone.Width = Math.Clamp(zone.Width + e.HorizontalChange, 60, Math.Max(60, ActualWidth - Canvas.GetLeft(zone)));
+            zone.Height = Math.Clamp(zone.Height + e.VerticalChange, 60, Math.Max(60, ActualHeight - Canvas.GetTop(zone)));
         };
 
         _zones.Add(zone);

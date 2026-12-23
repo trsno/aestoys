@@ -42,7 +42,17 @@ internal sealed class CompactExplorer : IDisposable
     private readonly Win32.WinEventProc _createProc;
     private IntPtr _createHook;
     /// <summary>Explorer processes the add-on is in (or being put in right now).</summary>
-    private readonly HashSet<uint> _attached = new();
+    // pid -> when that process started: Windows gives the ids of ended processes to new ones, and an
+    // Explorer that got an old one still has to be attached to.
+    private readonly Dictionary<uint, long> _attached = new();
+
+    private bool IsAttached(uint pid) => _attached.TryGetValue(pid, out long started) && started == StartTime(pid);
+
+    private static long StartTime(uint pid)
+    {
+        try { using var p = Process.GetProcessById((int)pid); return p.StartTime.Ticks; }
+        catch { return 0; }
+    }
 
     public CompactExplorer()
     {
@@ -118,7 +128,8 @@ internal sealed class CompactExplorer : IDisposable
         IntPtr root = Win32.GetAncestor(hwnd, GA_ROOT);
         if (root == IntPtr.Zero || Win32.ClassName(root) != "CabinetWClass") return;
         Native.GetWindowThreadProcessId(hwnd, out uint pid);
-        if (!_attached.Add(pid)) return;
+        if (IsAttached(pid)) return;
+        _attached[pid] = StartTime(pid);
         string args = $"--data \"{DataDir}\" --pid {pid}";
         Task.Run(() =>
         {
@@ -151,7 +162,7 @@ internal sealed class CompactExplorer : IDisposable
         var now = DateTime.UtcNow;
         // Processes the window-created path has taken (or is attaching right now) are skipped: a second
         // injection while the first add-on is still loading reconnects the window and undoes its layout.
-        var due = _queue.Where(q => q.Due <= now && !_attached.Contains(q.Pid)).Select(q => q.Pid).Distinct().ToArray();
+        var due = _queue.Where(q => q.Due <= now && !IsAttached(q.Pid)).Select(q => q.Pid).Distinct().ToArray();
         _queue.RemoveAll(q => q.Due <= now);
         if (_queue.Count == 0) _timer.Stop();
         if (due.Length == 0 || !File.Exists(Injector)) return;
@@ -185,13 +196,20 @@ internal sealed class CompactExplorer : IDisposable
                 RedirectStandardError = true,
             });
             if (p is null) return false;
-            string output = p.StandardOutput.ReadToEnd() + p.StandardError.ReadToEnd();
-            if (!p.WaitForExit(180_000)) { p.Kill(); output += "timed out\n"; }
+            // Both at once, and not before the wait: reading one to its end first can block for good.
+            var stdout = p.StandardOutput.ReadToEndAsync();
+            var stderr = p.StandardError.ReadToEndAsync();
+            bool timedOut = !p.WaitForExit(180_000);
+            if (timedOut) { p.Kill(); p.WaitForExit(5000); }
+            string output = Task.WaitAll([stdout, stderr], 5000) ? stdout.Result + stderr.Result : "";
+            if (timedOut) output += "timed out\n";
             bool ok = p.HasExited && p.ExitCode == 0;
             if (ok || logFailure)
             {
                 Directory.CreateDirectory(Path.Combine(DataDir, "logs"));
-                File.AppendAllText(Path.Combine(DataDir, "logs", "injector.log"), $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss.fff}] {args}\n{output}");
+                string log = Path.Combine(DataDir, "logs", "injector.log");
+                if (new FileInfo(log) is { Exists: true, Length: > 1_000_000 }) File.Delete(log);   // several lines per Explorer window
+                File.AppendAllText(log, $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss.fff}] {args}\n{output}");
             }
             return ok;
         }

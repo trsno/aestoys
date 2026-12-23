@@ -223,19 +223,30 @@ public partial class App : Application
             Services.MemProfile.Mark("desktops + placement");
         }
         catch (Exception ex) { Log("desktop features: " + ex); }
-        try
+        // Each on its own: one that can't start (a damaged clipboard database, say) leaves the others working.
+        static void Tool(string name, Action start)
         {
-            if (Hook is not null) Hotkeys = new HotkeyRouter(Hook, Dispatcher);
-            Mouse = new MouseHook(); Services.MemProfile.Mark("hotkeys + mouse hook");
-            Awake = new Features.Tools.Awake(Settings); Services.MemProfile.Mark("awake");
-            if (Hotkeys is not null) OnTop = new Features.Tools.AlwaysOnTop(Settings, Hotkeys); Services.MemProfile.Mark("always on top");
-            if (Hotkeys is not null && Hook is not null && Mouse is not null) { ColorPick = new Features.Tools.ColorPicker(Settings, Hotkeys, Hook, Mouse); Crop = new Features.Tools.CropAndLock(Settings, Hotkeys, Hook, Mouse); Grab = new Features.Tools.GrabAndMove(Settings, Hook, Mouse); Ocr = new Features.Tools.TextExtractor(Settings, Hotkeys, Hook); } Services.MemProfile.Mark("picker, crop, grab, ocr");
-            if (Hotkeys is not null) Zones = new Features.Tools.FancyZones(Settings, Hotkeys); Services.MemProfile.Mark("fancyzones");
-            if (Hotkeys is not null) Clips = new Features.Clipboard.ClipboardHistory(Settings, Hotkeys); Services.MemProfile.Mark("clipboard history");
-            if (Hotkeys is not null) Glass = new Features.Tools.WindowTransparency(Settings, Hotkeys); Services.MemProfile.Mark("window transparency");
-            Eyes = new Features.Tools.EyeRest(Settings); Services.MemProfile.Mark("eye rest");
+            try { start(); Services.MemProfile.Mark(name); }
+            catch (Exception ex) { Log($"tools: {name}: {ex}"); }
         }
-        catch (Exception ex) { Log("tools: " + ex); }
+        Tool("hotkeys", () => { if (Hook is not null) Hotkeys = new HotkeyRouter(Hook, Dispatcher); });
+        Tool("mouse hook", () => Mouse = new MouseHook());
+        Tool("awake", () => Awake = new Features.Tools.Awake(Settings));
+        if (Hotkeys is not null)
+        {
+            Tool("always on top", () => OnTop = new Features.Tools.AlwaysOnTop(Settings, Hotkeys));
+            if (Hook is not null && Mouse is not null)
+            {
+                Tool("color picker", () => ColorPick = new Features.Tools.ColorPicker(Settings, Hotkeys, Hook, Mouse));
+                Tool("crop and lock", () => Crop = new Features.Tools.CropAndLock(Settings, Hotkeys, Hook, Mouse));
+                Tool("grab and move", () => Grab = new Features.Tools.GrabAndMove(Settings, Hook, Mouse));
+                Tool("text extractor", () => Ocr = new Features.Tools.TextExtractor(Settings, Hotkeys, Hook));
+            }
+            Tool("fancyzones", () => Zones = new Features.Tools.FancyZones(Settings, Hotkeys));
+            Tool("clipboard history", () => Clips = new Features.Clipboard.ClipboardHistory(Settings, Hotkeys));
+            Tool("window transparency", () => Glass = new Features.Tools.WindowTransparency(Settings, Hotkeys));
+        }
+        Tool("eye rest", () => Eyes = new Features.Tools.EyeRest(Settings));
         Services.InputWake.Attach(Hook, Mouse, Dispatcher);
         ApplyFeatureSettings();
         Services.MemProfile.Mark("feature settings applied");
@@ -366,7 +377,7 @@ public partial class App : Application
         var screens = Forms.Screen.AllScreens;
         var area = screens[_demoTrayCount++ % screens.Length].WorkingArea;
         menu.Show(new System.Drawing.Point(area.Right - 420, area.Bottom - 10), Forms.ToolStripDropDownDirection.AboveRight);
-        if (menu.Items.Count > 1 && menu.Items[1] is Forms.ToolStripMenuItem awake)
+        if (menu.Items.OfType<Forms.ToolStripMenuItem>().FirstOrDefault(i => i.Text == "Keep awake") is { } awake)
         {
             awake.Select(); awake.ShowDropDown();
             // Click "Keep screen on" twice (back to where it was) and check both menus stay open.
@@ -543,6 +554,7 @@ public partial class App : Application
     {
         _explorerTimer?.Stop();
         Log("Explorer restarted: restarting aestoys");
+        try { Pages.DeferredSave.Flush(); } catch { }   // the new copy reads the settings file; this one ends without ExitApp
         try { Placement?.Dispose(); } catch { }
         try { Desktops?.Dispose(); } catch { }
         try { Launcher?.Dispose(); } catch { }
@@ -566,6 +578,7 @@ public partial class App : Application
     /// <summary>Starts an elevated copy and shuts this one down. Returns false if UAC was declined.</summary>
     internal bool RestartElevated(bool tray)
     {
+        Pages.DeferredSave.Flush();   // before the new copy can read the settings file
         if (!Elevation.RelaunchElevated(tray ? "--tray --wait-mutex" : "--wait-mutex")) return false;
         try { _mutex?.ReleaseMutex(); } catch { }
         _mutex = null;

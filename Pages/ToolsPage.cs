@@ -181,7 +181,7 @@ public abstract class ToolsPage : Page
 
                 var key = new System.Windows.Controls.PasswordBox { Width = 260, VerticalAlignment = VerticalAlignment.Center };
                 if (T.TextExtractor.GeminiKey.Length > 0) key.Password = Secret.Unprotect(T.TextExtractor.GeminiKey);
-                key.PasswordChanged += (_, _) => Changed(() => T.TextExtractor.GeminiKey = Secret.Protect(key.Password.Trim()));
+                key.PasswordChanged += (_, _) => ChangedSoon(() => T.TextExtractor.GeminiKey = Secret.Protect(key.Password.Trim()), 800);
                 body.Children.Add(Row("Gemini API key (from aistudio.google.com)", key));
                 body.Children.Add(Text("Gemini model", 260, () => T.TextExtractor.GeminiModel, v => T.TextExtractor.GeminiModel = v.Trim().Length > 0 ? v.Trim() : "gemini-flash-latest"));
                 body.Children.Add(Text("Extra instructions for Gemini (optional)", 260, () => T.TextExtractor.GeminiInstructions, v => T.TextExtractor.GeminiInstructions = v));
@@ -604,7 +604,11 @@ public abstract class ToolsPage : Page
         wrap.Children.Add(end);
         // Monitors plugged in or out while the page is open.
         void OnDisplay(object? s, EventArgs e) => Dispatcher.BeginInvoke(Rebuild);
-        Microsoft.Win32.SystemEvents.DisplaySettingsChanged += OnDisplay;
+        Loaded += (_, _) =>
+        {
+            Microsoft.Win32.SystemEvents.DisplaySettingsChanged -= OnDisplay;   // Loaded can come twice in a row
+            Microsoft.Win32.SystemEvents.DisplaySettingsChanged += OnDisplay;
+        };
         Unloaded += (_, _) => Microsoft.Win32.SystemEvents.DisplaySettingsChanged -= OnDisplay;
         return wrap;
     }

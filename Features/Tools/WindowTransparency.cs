@@ -95,19 +95,23 @@ internal sealed class WindowTransparency : IDisposable
     }
 
     /// <summary>pid → exe file name; windows are shown often (menus, tooltips), opening the process each time is wasteful.</summary>
-    private readonly Dictionary<uint, string> _exeByPid = new();
+    private readonly Dictionary<uint, (string Exe, long At)> _exeByPid = new();
 
     /// <summary>"exe|class" in lower case (settings reload as a plain dictionary, so keys must not depend on case).</summary>
     private string? Key(IntPtr hwnd)
     {
         Native.GetWindowThreadProcessId(hwnd, out uint pid);
         if (pid == 0) return null;
-        if (!_exeByPid.TryGetValue(pid, out var exe))
+        string exe;
+        // Not for long: Windows gives the ids of ended processes to new ones.
+        if (_exeByPid.TryGetValue(pid, out var known) && Environment.TickCount64 - known.At < 5000) exe = known.Exe;
+        else
         {
             string? path = Native.GetProcessPath(hwnd);
             if (path is null) return null;
             if (_exeByPid.Count > 512) _exeByPid.Clear();
-            _exeByPid[pid] = exe = Path.GetFileName(path);
+            exe = Path.GetFileName(path);
+            _exeByPid[pid] = (exe, Environment.TickCount64);
         }
         return RuleKey(exe, Win32.ClassName(hwnd));
     }
@@ -173,7 +177,11 @@ internal sealed class WindowTransparency : IDisposable
             if (!SetLayeredWindowAttributes(hwnd, 0, alpha, LWA_ALPHA)) return;   // e.g. an admin window
         }
         // Track it even when it already had this alpha, so turning the feature off restores it.
-        if (!_touched.ContainsKey(hwnd)) _touched[hwnd] = !layered;
+        if (!_touched.ContainsKey(hwnd))
+        {
+            foreach (var gone in _touched.Keys.Where(h => !Native.IsWindow(h)).ToList()) _touched.Remove(gone);
+            _touched[hwnd] = !layered;
+        }
     }
 
     private void RestoreAll()

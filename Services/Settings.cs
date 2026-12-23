@@ -112,7 +112,7 @@ public sealed class AppSettings
         try
         {
             if (File.Exists(FilePath))
-                return JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(FilePath), Json) ?? new AppSettings();
+                return JsonSerializer.Deserialize<AppSettings>(ReadWithRetry(), Json) ?? new AppSettings();
         }
         catch (Exception e)
         {
@@ -123,6 +123,17 @@ public sealed class AppSettings
         return new AppSettings();
     }
 
+    /// <summary>The file can be locked for a moment (antivirus, backup, another copy saving). Giving up at
+    /// once would mean starting with defaults, and the next save would then replace the real settings.</summary>
+    private static string ReadWithRetry()
+    {
+        for (int i = 0; ; i++)
+        {
+            try { return File.ReadAllText(FilePath); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException && i < 20) { System.Threading.Thread.Sleep(100); }
+        }
+    }
+
     public void Save()
     {
         try
@@ -130,7 +141,11 @@ public sealed class AppSettings
             Directory.CreateDirectory(Dir);
             // Write a new file and swap it in, so a crash or power cut mid-write can't leave half a file.
             string tmp = FilePath + ".tmp";
-            File.WriteAllText(tmp, JsonSerializer.Serialize(this, Json));
+            using (var f = new FileStream(tmp, FileMode.Create, FileAccess.Write, FileShare.None))
+            {
+                JsonSerializer.Serialize(f, this, Json);
+                f.Flush(flushToDisk: true);   // on disk before it takes the old file's place
+            }
             File.Move(tmp, FilePath, overwrite: true);
         }
         catch (Exception e) { App.Log("settings: save failed: " + e.Message); }

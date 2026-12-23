@@ -306,6 +306,7 @@ internal sealed class AltTabController : IDisposable
         bool wpf = _coverflow is CoverflowWindow;
         _coverflow.CloseView();
         _coverflow = null;
+        WindowCapture.Prune();   // snapshots of windows closed since
         GC.Collect(); GC.WaitForPendingFinalizers(); GC.Collect();
         if (wpf) CoverflowWindow.PumpRender();   // WPF frees the memory only once it draws again
     }
@@ -329,6 +330,8 @@ internal sealed class AltTabController : IDisposable
     {
         if (_index < 0 || _index >= _items.Count) return;
         Native.PostMessage(_items[_index].Hwnd, Native.WM_CLOSE, IntPtr.Zero, IntPtr.Zero);
+        // A new list: the grid binds to it, and WPF ignores the same instance set again.
+        _items = [.. _items];
         _items.RemoveAt(_index);
         if (_items.Count == 0) { _index = -1; }
         else if (_index >= _items.Count) _index = _items.Count - 1;

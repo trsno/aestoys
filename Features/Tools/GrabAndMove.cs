@@ -138,7 +138,10 @@ internal sealed class GrabAndMove
         Perf.Enabled = true; Perf.Log(line); Perf.Enabled = was;
     }
 
-    private bool ModifierDown => S.Modifier == GrabModifier.Win ? _winDown : _altDown;
+    // The hook misses the key's release on the lock screen (Win+L) and UAC prompts, so ask Windows
+    // too: otherwise plain clicks would drag windows until the key is pressed again.
+    private bool ModifierDown => S.Modifier == GrabModifier.Win ? _winDown && (IsDown(0x5B) || IsDown(0x5C)) : _altDown && IsDown(0x12);
+    private static bool IsDown(int vk) => (Native.GetAsyncKeyState(vk) & 0x8000) != 0;
 
     // ------------------------------------------------------------------ keyboard
 

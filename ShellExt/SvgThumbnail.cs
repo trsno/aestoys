@@ -26,7 +26,7 @@ public sealed class SvgThumbnail : IThumbnailProvider, IInitializeWithStream
         if (_data is null || _data.Length == 0) throw new COMException("no data", unchecked((int)0x80004005));
 
         using var svg = new SKSvg();
-        using (var ms = new MemoryStream(_data)) svg.Load(ms);
+        using (var ms = new MemoryStream(_data)) svg.Load(ms, Render.SvgOptions);
         var picture = svg.Picture ?? throw new COMException("not an SVG", unchecked((int)0x80004005));
         phbmp = Render.PictureToHBitmap(picture, (int)Math.Max(16, cx));
     }
@@ -34,6 +34,11 @@ public sealed class SvgThumbnail : IThumbnailProvider, IInitializeWithStream
 
 internal static class Render
 {
+    /// <summary>An SVG can name pictures, fonts and other files on the internet, a network share or this PC, and
+    /// the library would load them. Only what is inside the file itself counts: looking at a folder mustn't tell anyone.</summary>
+    public static readonly Svg.Model.SvgParameters SvgOptions = new(null, null, null,
+        new Svg.SvgDocumentLoadOptions { ExternalResources = Svg.SvgExternalResourcePolicy.SameDocumentAndDataOnly });
+
     /// <summary>Fits the picture into size × size (keeping its shape) on a transparent background.</summary>
     public static IntPtr PictureToHBitmap(SKPicture picture, int size)
     {

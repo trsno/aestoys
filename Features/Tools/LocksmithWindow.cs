@@ -358,6 +358,10 @@ internal sealed class LocksmithWindow : FluentWindow
             Process.Start(new ProcessStartInfo(Environment.ProcessPath!, args) { UseShellExecute = true, Verb = "runas" });
             Close();
         }
-        catch { /* UAC declined */ }
+        catch
+        {
+            // UAC declined: this stays the window later launches hand their paths to.
+            try { _mutex?.WaitOne(0); } catch { }
+        }
     }
 }

@@ -291,6 +291,7 @@ internal sealed class ClipboardHistory : IDisposable
         if (_listening) RemoveClipboardFormatListener(_window.Handle);
         _quick?.CloseForGood();
         _window.Dispose();
+        try { _saving.Wait(2000); } catch { }   // a copy made just before exiting
         Store.Dispose();
     }
 }

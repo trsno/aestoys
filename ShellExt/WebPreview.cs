@@ -47,6 +47,7 @@ public abstract class WebPreviewBase : PreviewHandlerBase
         File.WriteAllText(file, html, Encoding.UTF8);
 
         var view = new WebView2 { DefaultBackgroundColor = Back };
+        view.Disposed += (_, _) => { try { File.Delete(file); } catch { } };   // don't leave a copy of the user's file behind
         // COM calls us on the preview host's UI thread; make async continuations come back to it.
         if (SynchronizationContext.Current is null) SynchronizationContext.SetSynchronizationContext(new WindowsFormsSynchronizationContext());
         Start(view, file);

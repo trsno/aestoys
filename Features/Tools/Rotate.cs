@@ -66,10 +66,16 @@ internal static class Rotate
         var stdout = p.StandardOutput.ReadToEndAsync();
         string err = p.StandardError.ReadToEnd();
         p.WaitForExit();
-        try { File.Delete(path + ".~qpdf-orig"); } catch { }
+        // qpdf renames the original away, then the rotated file into place. If it failed in between,
+        // the backup is the only copy of the PDF: put it back ("#" = there were no warnings).
+        if (!File.Exists(path))
+            foreach (var kept in new[] { path + ".~qpdf-orig", path + ".~qpdf-orig#" })
+                if (File.Exists(kept)) { File.Move(kept, path); break; }
         // qpdf: 0 = ok, 3 = ok with warnings, anything else = failure.
         if (p.ExitCode is not (0 or 3))
             throw new IOException(string.IsNullOrWhiteSpace(err) ? $"qpdf failed ({p.ExitCode})." : err.Trim());
+        // The original, which qpdf keeps next to the file when it had warnings.
+        try { File.Delete(path + ".~qpdf-orig"); } catch { }
         if (p.ExitCode == 3) App.Log($"rotate {path}: qpdf warnings: {err.Trim()}");
         _ = stdout.Result;
     }
