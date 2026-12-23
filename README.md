@@ -103,6 +103,8 @@ A one-row header: back, forward, up and refresh, then the commands. Tabs, the ad
 
 Settings are stored in `%AppData%\aestoys\settings.json`.
 
+To bring over settings from PowerToys or the clipboard history from Ditto, quit aestoys (and Ditto) and start it once with `--import-powertoys` or `--import-ditto`.
+
 ## Build
 
 To check that everything compiles (nothing is installed or published):
