@@ -106,6 +106,20 @@ internal static class ToolTests
         walls.Rules.Add(new WallpaperRule { Image = "x.png" });
         Check("wallpapers are left alone while no picture is chosen", !none && Wallpapers.InUse(walls));
 
+        using (var evt = App.SharedEvent(@"Local\aestoys.test-event"))
+        using (var mutex = App.SharedMutex(@"Local\aestoys.test-mutex"))
+        using (var same = App.SharedMutex(@"Local\aestoys.test-mutex"))
+        using (var opened = System.Threading.EventWaitHandle.OpenExisting(@"Local\aestoys.test-event"))
+        {
+            using var me = System.Security.Principal.WindowsIdentity.GetCurrent();
+            bool Mine(System.Security.AccessControl.NativeObjectSecurity acl) => acl.GetAccessRules(true, false, typeof(System.Security.Principal.SecurityIdentifier)).Cast<System.Security.AccessControl.AccessRule>().Any(r => r.IdentityReference == me.User);
+            opened.Set();
+            Check("another copy of this user can signal this one, also from administrator mode",
+                evt.WaitOne(0) && same.WaitOne(0) && Mine(System.Threading.ThreadingAclExtensions.GetAccessControl(evt)) && Mine(System.Threading.ThreadingAclExtensions.GetAccessControl(mutex)));
+            same.ReleaseMutex();
+        }
+        Check("a startup task that isn't there is told from one that is", Startup.TaskMissing("aestoys-no-such-task") && !Startup.TaskMissing(@"Microsoft\Windows\Defrag\ScheduledDefrag"));
+
         string locked = Path.Combine(Dir("locksmith"), "held.txt");
         using (var holder = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("cmd.exe", $"/c ping -n 30 127.0.0.1 > \"{locked}\"") { CreateNoWindow = true, UseShellExecute = false })!)
         {

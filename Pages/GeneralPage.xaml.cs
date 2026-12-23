@@ -64,6 +64,7 @@ public partial class GeneralPage : Page
         var s = App.Settings;
         bool want = StartupToggle.IsChecked == true;
         bool hadTask = s.StartWithWindows && s.RunAsAdmin;
+        if (want && s.RunAsAdmin && RefuseOpenFolder(StartupToggle)) return;
         if (Startup.Apply(want, s.RunAsAdmin, hadTask))
         {
             s.StartWithWindows = want;
@@ -82,12 +83,7 @@ public partial class GeneralPage : Page
         if (_loading) return;
         var s = App.Settings;
         bool want = AdminToggle.IsChecked == true;
-        if (want && Elevation.FolderIsOpen(System.AppContext.BaseDirectory))
-        {
-            Set(false, AdminToggle, false);
-            Status($"Not turned on: any program can change the files in {System.AppContext.BaseDirectory.TrimEnd('\\')}, and would get administrator rights through aestoys. Move aestoys to a folder in Program Files first.", InfoBarSeverity.Warning);
-            return;
-        }
+        if (want && RefuseOpenFolder(AdminToggle)) return;
 
         // Switch the startup entry between the Run key (normal) and a scheduled task (elevated).
         if (s.StartWithWindows && !Startup.Apply(true, want, hadTask: s.RunAsAdmin))
@@ -110,6 +106,15 @@ public partial class GeneralPage : Page
             Status("Saved. aestoys is still running as administrator until you quit and start it again.", InfoBarSeverity.Informational);
         }
         else StatusBar.IsOpen = false;
+    }
+
+    /// <summary>Nothing that starts aestoys as administrator, while other programs could replace it.</summary>
+    private bool RefuseOpenFolder(ToggleSwitch toggle)
+    {
+        if (!Elevation.FolderIsOpen(System.AppContext.BaseDirectory)) return false;
+        Set(false, toggle, false);
+        Status($"Not turned on: any program can change the files in {System.AppContext.BaseDirectory.TrimEnd('\\')}, and would get administrator rights through aestoys. Move aestoys to a folder in Program Files first.", InfoBarSeverity.Warning);
+        return true;
     }
 
     private void OnQuit(object sender, RoutedEventArgs e) => ((App)Application.Current).ExitApp();

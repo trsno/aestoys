@@ -34,7 +34,7 @@ public partial class App : Application
     /// </summary>
     private void Listen(string name, Action action, bool dropPending = false)
     {
-        var evt = new EventWaitHandle(false, EventResetMode.AutoReset, name);
+        var evt = SharedEvent(name);
         if (dropPending) evt.Reset();   // drop a request left over from before this copy started
         new Thread(() =>
         {
@@ -43,6 +43,29 @@ public partial class App : Application
                 Dispatcher.BeginInvoke(action);
         }) { IsBackground = true, Name = "listen " + name }.Start();
     }
+
+    // Open to every process of this user. By default, only administrators could use what a copy running as
+    // administrator makes: a normal copy then couldn't show its settings or ask it to exit, and crashed.
+    internal static EventWaitHandle SharedEvent(string name)
+    {
+        var acl = new System.Security.AccessControl.EventWaitHandleSecurity();
+        acl.AddAccessRule(new(User(), System.Security.AccessControl.EventWaitHandleRights.FullControl, System.Security.AccessControl.AccessControlType.Allow));
+        return EventWaitHandleAcl.Create(false, EventResetMode.AutoReset, name, out _, acl);
+    }
+
+    internal static Mutex SharedMutex(string name)
+    {
+        var acl = new System.Security.AccessControl.MutexSecurity();
+        acl.AddAccessRule(new(User(), System.Security.AccessControl.MutexRights.FullControl, System.Security.AccessControl.AccessControlType.Allow));
+        return MutexAcl.Create(false, name, out _, acl);
+    }
+
+    private static System.Security.Principal.SecurityIdentifier User()
+    {
+        using var id = System.Security.Principal.WindowsIdentity.GetCurrent();
+        return id.User!;
+    }
+
     private Forms.NotifyIcon? _tray;
     private MainWindow? _main;
 
@@ -126,10 +149,14 @@ public partial class App : Application
         }
 
         bool waitForPrevious = e.Args.Contains("--wait-mutex", StringComparer.OrdinalIgnoreCase);
-        _mutex = new Mutex(false, MutexName);
         bool owned;
-        try { owned = _mutex.WaitOne(waitForPrevious ? 15000 : 0); }
+        try
+        {
+            _mutex = SharedMutex(MutexName);
+            owned = _mutex.WaitOne(waitForPrevious ? 15000 : 0);
+        }
         catch (AbandonedMutexException) { owned = true; }
+        catch (UnauthorizedAccessException) { owned = false; }   // an older copy, running as administrator
         if (!owned && !OtherInstanceAlive())
         {
             // The owner has exited but is stuck in the kernel (it can't be killed and never releases
@@ -163,8 +190,8 @@ public partial class App : Application
         // on: a busy UI thread or a copy still loading its features is alive. One that is shutting
         // down (or stuck doing so) doesn't answer, so the new one starts instead of handing over.
         {
-            var ping = new EventWaitHandle(false, EventResetMode.AutoReset, PingEventName);
-            var pong = new EventWaitHandle(false, EventResetMode.AutoReset, PongEventName);
+            var ping = SharedEvent(PingEventName);
+            var pong = SharedEvent(PongEventName);
             new Thread(() =>
             {
                 var handles = new WaitHandle[] { Quitting, ping };
@@ -204,7 +231,10 @@ public partial class App : Application
         }
 
         // "Run as administrator": hand over to an elevated copy. If UAC is declined, keep running normally.
-        if (Settings.StartWithWindows && !Settings.RunAsAdmin) Services.Startup.FixMovedPath();
+        if (Settings.StartWithWindows && !Settings.RunAsAdmin)
+            try { Services.Startup.FixMovedPath(); } catch (Exception ex) { Log("startup entry: " + ex.Message); }
+        if (Elevation.IsElevated && Elevation.FolderIsOpen(AppContext.BaseDirectory))
+            Log("running as administrator, but other programs can change the files in " + AppContext.BaseDirectory);
         if (Settings.RunAsAdmin && !Elevation.IsElevated && !e.Args.Contains("--no-elevate", StringComparer.OrdinalIgnoreCase))
         {
             if (Elevation.FolderIsOpen(AppContext.BaseDirectory)) Log("not started as administrator: other programs can change the files in " + AppContext.BaseDirectory);
@@ -579,6 +609,7 @@ public partial class App : Application
         try { Desktops?.Dispose(); } catch { }
         try { Launcher?.Dispose(); } catch { }
         try { OnTop?.Dispose(); } catch { }      // un-pin and restore opacity; the new copy starts clean
+        try { Glass?.Dispose(); } catch { }      // the same for see-through windows
         try { Mouse?.Dispose(); } catch { }
         try { Hook?.Dispose(); } catch { }
         if (_tray is not null) { _tray.Visible = false; _tray.Dispose(); _tray = null; }
@@ -614,7 +645,7 @@ public partial class App : Application
     {
         try
         {
-            using var pong = new EventWaitHandle(false, EventResetMode.AutoReset, PongEventName);
+            using var pong = SharedEvent(PongEventName);
             pong.Reset();
             if (!EventWaitHandle.TryOpenExisting(PingEventName, out var ping)) return false;
             using (ping) ping.Set();

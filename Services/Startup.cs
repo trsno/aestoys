@@ -96,7 +96,7 @@ public static class Startup
             SetRunKey(false);
             return true;
         }
-        if (hadTask && !DeleteTask()) return false;
+        if (hadTask && !TaskMissing(TaskName) && !DeleteTask()) return false;
         SetRunKey(enabled);
         return true;
     }
@@ -145,6 +145,21 @@ public static class Startup
     }
 
     private static bool DeleteTask() => Schtasks($"/Delete /TN \"{TaskName}\" /F");
+
+    /// <summary>Only when Task Scheduler says it isn't there (deleted by hand, or settings from another PC):
+    /// there's nothing to delete then. Not when it can't be read.</summary>
+    internal static bool TaskMissing(string name)
+    {
+        try
+        {
+            dynamic service = Activator.CreateInstance(Type.GetTypeFromProgID("Schedule.Service", throwOnError: true)!)!;
+            service.Connect();
+            service.GetFolder("\\").GetTask(name);
+            return false;
+        }
+        catch (FileNotFoundException) { return true; }
+        catch (Exception e) { App.Log("startup task: " + e.Message); return false; }
+    }
 
     private static bool Schtasks(string args)
     {
