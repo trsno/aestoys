@@ -141,7 +141,13 @@ pub unsafe fn set(
     } else {
         Original::Text(current.value_type.clone(), current.value.clone())
     };
-    let new_value = create(vts, value_type, value)?;
+    let new_value = match create(vts, value_type, value) {
+        Ok(v) => v,
+        Err(e) => {
+            forget(vec![(handle, current.index, original, String::new())]);
+            return Err(e);
+        }
+    };
     let hr = vts.SetProperty(handle, new_value, current.index);
     if hr.is_err() {
         forget(vec![(handle, current.index, original, String::new())]);

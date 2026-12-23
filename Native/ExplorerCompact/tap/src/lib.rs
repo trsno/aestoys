@@ -324,10 +324,15 @@ unsafe fn window_gone(hwnd: HWND) {
         std::thread::sleep(std::time::Duration::from_millis(2));
         turn = CLOSING.try_lock();
     }
-    let first = !DRAINING.swap(true, Ordering::AcqRel);
-    if let Ok(thread) = OpenThread(THREAD_SYNCHRONIZE, false, tid) {
-        ENDING.lock().unwrap().push((tid, thread.0 as isize, std::time::Instant::now()));
-    }
+    let first = {
+        // Both under the lock: reconnect_when_ended ends the draining when it finds the list empty.
+        let mut ending = ENDING.lock().unwrap();
+        let first = !DRAINING.swap(true, Ordering::AcqRel);
+        if let Ok(thread) = OpenThread(THREAD_SYNCHRONIZE, false, tid) {
+            ending.push((tid, thread.0 as isize, std::time::Instant::now()));
+        }
+        first
+    };
     release_thread_refs();
     map(&mut THREADS.lock().unwrap()).remove(&tid);
     HAD_WINDOW.lock().unwrap().retain(|t| *t != tid);
@@ -362,6 +367,22 @@ unsafe fn release_connections() {
         drop(IUnknown::from_raw(dispatcher as *mut c_void));
     }
     map(&mut CONNECTED.lock().unwrap()).clear();
+}
+
+/// Releases one connection that never came to anything, unless release_connections already did.
+unsafe fn release_connection(callback: usize, dispatcher: usize) {
+    let watch = {
+        let mut watches = WATCHES.lock().unwrap();
+        watches.iter().position(|w| w.1 == callback).map(|i| watches.remove(i))
+    };
+    let dispatcher = {
+        let mut dispatchers = DISPATCHERS.lock().unwrap();
+        dispatchers.iter().position(|d| *d == dispatcher).map(|i| dispatchers.remove(i))
+    };
+    // (Released outside the locks: the callback's own references go with it.)
+    for p in watch.map(|(vts, callback)| [vts, callback]).into_iter().flatten().chain(dispatcher) {
+        drop(IUnknown::from_raw(p as *mut c_void));
+    }
 }
 
 /// Waits for the closed windows' threads to end (3 s at most each), then connects the others again.
@@ -467,6 +488,9 @@ unsafe fn attach_endpoints() -> u32 {
     let pid = std::process::id();
     let mut ok = 0;
     for i in 1..=32 {
+        if DRAINING.load(Ordering::Acquire) {
+            break;   // a window closed meanwhile
+        }
         let ep = format!("WinUIVisualDiagConnection{i}");
         if endpoint_in_use(&ep) {
             continue;
@@ -479,7 +503,10 @@ unsafe fn attach_endpoints() -> u32 {
             // Taken from now on: the connection is set up later, on the window's
             // thread, and connecting again before that (the next poll) would
             // invalidate everything it holds.
-            map(&mut CONNECTED.lock().unwrap()).entry(ep.clone()).or_insert((0, std::time::Instant::now()));
+            let mut connected = CONNECTED.lock().unwrap();
+            if !DRAINING.load(Ordering::Acquire) {   // (else SetSite skipped it, and it is made again later)
+                map(&mut connected).entry(ep.clone()).or_insert((0, std::time::Instant::now()));
+            }
             ok += 1;
         }
     }
@@ -1019,6 +1046,11 @@ static REGIONS: Mutex<Option<HashMap<isize, Vec<RECT>>>> = Mutex::new(None);
 /// (Answering HTTRANSPARENT alone isn't enough: the drag window still gets
 /// the mouse in Explorer's main process.) Inactive: the full window again.
 unsafe fn update_region(scaffold: HWND) {
+    // Between two connections the buttons aren't known: keep the holes, or the drag window takes their clicks.
+    let disconnected = map(&mut THREADS.lock().unwrap()).get(&GetCurrentThreadId()).is_some_and(|(_, _, diag)| *diag == 0);
+    if disconnected && ACTIVE.load(Ordering::Acquire) {
+        return;
+    }
     let key = scaffold.0 as isize;
     let mut holes: Vec<RECT> = if ACTIVE.load(Ordering::Acquire) { button_rects_in(scaffold) } else { Vec::new() };
     // The window's size is part of the region: remember it with the holes.
@@ -1232,10 +1264,16 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             }
             let tid = GetCurrentThreadId();
             let entry = map(&mut THREADS.lock().unwrap()).get(&tid).map(|(_, v, d)| (*v, *d)).filter(|(v, _)| *v != 0);
+            // Rules edited while this window is disconnected: apply them once it is connected again.
+            thread_local!(static REDO: std::cell::Cell<bool> = const { std::cell::Cell::new(false) });
+            let redo = REDO.take() || (msg == WM_APP_STATE && wparam.0 == 1);
+            if entry.is_none() {
+                REDO.set(redo);
+            }
             if let Some((v, d)) = entry {
                 let vts = std::mem::ManuallyDrop::new(IVisualTreeService2::from_raw(v as *mut c_void));
                 let diag = std::mem::ManuallyDrop::new(IXamlDiagnostics::from_raw(d as *mut c_void));
-                sync_thread(&vts, &diag, msg == WM_APP_STATE && wparam.0 == 1);
+                sync_thread(&vts, &diag, redo);
                 relayout();
             }
         });
@@ -1256,6 +1294,13 @@ fn this_module() -> HMODULE {
     module
 }
 
+/// A window that began to close after ensure_thread looked may not have seen this thread, to tell it to let go.
+unsafe fn let_go_if_draining() {
+    if DRAINING.load(Ordering::Acquire) {
+        release_thread_refs();
+    }
+}
+
 /// Registers the current UI thread on first sight: a message-only window to
 /// receive on/off messages, and a timer to relayout once the tree is in.
 unsafe fn ensure_thread(vts: &IVisualTreeService2, diag: &IXamlDiagnostics) {
@@ -1263,12 +1308,17 @@ unsafe fn ensure_thread(vts: &IVisualTreeService2, diag: &IXamlDiagnostics) {
     if is_watched(tid) || DRAINING.load(Ordering::Acquire) {
         return;
     }
+    let mut known = false;
     if let Some(entry) = map(&mut THREADS.lock().unwrap()).get_mut(&tid).filter(|e| is_message_window_of(e.0, tid)) {
         // Connected again: catch up with what changed meanwhile, once the elements are in.
         (entry.1, entry.2) = (vts.clone().into_raw() as usize, diag.clone().into_raw() as usize);
         let hwnd = HWND(entry.0 as *mut c_void);
         SetTimer(hwnd, RELAYOUT_TIMER, 600, None);
         SetTimer(hwnd, SWEEP_TIMER, 3000, None);
+        known = true;
+    }
+    if known {
+        let_go_if_draining();
         return;
     }
     purge_ended_threads();   // an earlier thread may have had this id
@@ -1303,6 +1353,7 @@ unsafe fn ensure_thread(vts: &IVisualTreeService2, diag: &IXamlDiagnostics) {
     map(&mut THREADS.lock().unwrap()).insert(tid, (hwnd.0 as isize, vts.clone().into_raw() as usize, diag.clone().into_raw() as usize));
     SetTimer(hwnd, RELAYOUT_TIMER, 600, None);
     SetTimer(hwnd, SCAFFOLD_TIMER, 1000, None);
+    let_go_if_draining();
     window_closed();   // subclasses the window
     log(&format!("watching UI thread {tid}"));
 }
@@ -1439,28 +1490,50 @@ fn start_watching(site: &IUnknown) -> Result<()> {
 
     let watcher: IVisualTreeServiceCallback2 = Watcher { vts: vts.clone(), diag: diag.clone(), dump: init.split(';').any(|p| p == "dump"), ep: param(&init, "ep").unwrap_or("").to_string() }.into();
     let cb: IVisualTreeServiceCallback = watcher.cast()?;
+    let (own_vts, own_cb) = (vts.clone(), cb.clone());
     let cb_raw = SendPtr(cb.into_raw());
     let vts_raw = SendPtr(vts.into_raw());
     let ep = param(&init, "ep").unwrap_or("").to_string();
-    WATCHES.lock().unwrap().push((vts_raw.0 as usize, cb_raw.0 as usize));
+    {
+        let mut watches = WATCHES.lock().unwrap();
+        watches.push((vts_raw.0 as usize, cb_raw.0 as usize));
+        if DRAINING.load(Ordering::Acquire) {
+            // A window began to close meanwhile, and release_connections may have been and gone.
+            drop(watches);
+            unsafe { release_connection(cb_raw.0 as usize, seen_dispatcher) };
+            return Ok(());
+        }
+    }
 
     // Advising on the SetSite thread can hang in Advising::RunOnUIThread, so
     // do it from a worker thread (as the Windhawk File Explorer Styler does).
-    // The thread's own reference: the window may close (window_gone) while it waits.
-    let vts_raw = SendPtr(unsafe { (*std::mem::ManuallyDrop::new(IVisualTreeService2::from_raw(vts_raw.0))).clone() }.into_raw());
+    // The thread's own references: a window may close (window_gone) while it waits, and XAML itself only
+    // takes hold of the callback once each UI thread gets round to it.
+    let vts_raw = SendPtr(own_vts.into_raw());
+    let own_cb = SendPtr(own_cb.into_raw());
     std::thread::spawn(move || {
-        let (vts_raw, cb_raw) = (vts_raw, cb_raw);
+        let (vts_raw, cb_raw, own_cb) = (vts_raw, cb_raw, own_cb);
         guard("advise thread", (), || unsafe {
             let vts = IVisualTreeService2::from_raw(vts_raw.0);
+            let _own_cb = IUnknown::from_raw(own_cb.0);
             let hr = vts.AdviseVisualTreeChange(cb_raw.0);
+            if hr.is_ok() && !WATCHES.lock().unwrap().iter().any(|w| w.1 == cb_raw.0 as usize) {
+                // Let go of while it was being made (release_connections couldn't unadvise it yet).
+                let _ = vts.UnadviseVisualTreeChange(cb_raw.0);
+            }
             if hr.is_err() {
                 log(&format!("AdviseVisualTreeChange {:#010x}", hr.0 as u32));
                 // Nothing arrived through this connection: let the next poll make a new one.
-                let mut connected = CONNECTED.lock().unwrap();
-                if map(&mut connected).get(&ep).is_some_and(|(tid, _)| *tid == 0) {
-                    map(&mut connected).remove(&ep);
-                    DISPATCHERS.lock().unwrap().retain(|d| *d != seen_dispatcher);
-                    WATCHES.lock().unwrap().retain(|w| w.1 != cb_raw.0 as usize);
+                let nothing = {
+                    let mut connected = CONNECTED.lock().unwrap();
+                    let nothing = map(&mut connected).get(&ep).is_some_and(|(tid, _)| *tid == 0);
+                    if nothing {
+                        map(&mut connected).remove(&ep);
+                    }
+                    nothing
+                };
+                if nothing {
+                    release_connection(cb_raw.0 as usize, seen_dispatcher);
                 }
             }
             drop(vts);

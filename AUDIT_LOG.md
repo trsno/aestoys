@@ -87,3 +87,14 @@ Nothing here is published, installed or pushed.
 | 66 | FileConverter Debug.cs, DiagnosticsData.cs | The log was closed at exit while other threads still wrote to it | bug | low | fixed (build) |
 | 67 | FileConverter ConversionJob_Excel.cs | Excel could wait on a prompt nobody sees (links to other files) | bug | medium | fixed (Office tests; no linked workbook tried) |
 | 68 | FileConverter ConversionJob_PowerPoint.cs | Two PowerPoint jobs at once might close each other's PowerPoint | bug | low | not fixed: suspected only, not reproduced |
+| 69 | ExplorerCompact tap/src/lib.rs start_watching | A window closed while a connection was being made: XAML was handed a freed callback (Explorer crash), or the connection stayed forever | crash, leak | critical | fixed (build, code reading; not run in Explorer) |
+| 70 | ExplorerCompact tap/src/lib.rs window_gone, ensure_thread, start_watching, attach_endpoints | "A window is closing" was cleared or checked too early in four places: connections made during a close kept its thread, or a window lost its layout | bug, leak | medium | fixed (build, code reading; not run in Explorer) |
+| 71 | ExplorerCompact tap/src/lib.rs update_region | Between two connections the header's buttons became drag area: clicks moved the window | bug | medium | fixed (build, code reading; not run in Explorer) |
+| 72 | ExplorerCompact tap/src/lib.rs advise thread | A failed connection leaked its references | leak | low | fixed (build, code reading) |
+| 73 | ExplorerCompact tap/src/ops.rs set | A rule with an invalid value leaked the original object | leak | low | fixed (build, code reading) |
+| 74 | ExplorerCompact tap/src/lib.rs wndproc | Rules edited while a window was disconnected weren't applied to it | bug | low | fixed (build, code reading) |
+| 75 | ExplorerCompact tap/src/lib.rs window_gone, release_connections | Connections are released while another window's thread may be inside the callback (Explorer crash) | crash | high | needs decision: the fix holds the other windows' threads, and only a live Explorer can show that this doesn't freeze them |
+| 76 | ExplorerCompact tap/src/lib.rs OnVisualTreeChange | The strings of every reported element leak, per the public WinUI source | leak | medium | needs decision: freeing them is a crash if Explorer's own build differs; needs a live Explorer |
+| 77 | ExplorerCompact tap/src/lib.rs SCAFFOLD_TIMER | Work every second for every window, hidden ones too, and also when the feature is off | performance | low | not fixed: cost not measured, and hidden windows are kept ready on purpose |
+| 78 | NilesoftShell ContextMenu.cpp build_system_menuitems | A replaced duplicate menu item leaks | leak | low | needs decision: upstream code, and shell.dll would have to be rebuilt and tried in Explorer |
+| 79 | NilesoftShell Parser.cpp load_import | A menu file importing itself twice hangs the menu (32 levels, but 2^32 loads) | robustness | low | needs decision: as 78 |
