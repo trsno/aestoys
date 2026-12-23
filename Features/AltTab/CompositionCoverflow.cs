@@ -40,17 +40,12 @@ internal sealed class CompositionCoverflow : ISwitcherView
     public event Action? CancelRequested;
     public event Action<int>? Scrolled;
 
-    private struct Pose
-    {
-        public double X, Y, Z, Angle, Pivot, Scale, Opacity;
-    }
-
     private sealed class Node
     {
         public required SwitchItem Item;
         public required SpriteVisual Visual;
         public double W, H;
-        public Pose To;
+        public CoverflowPose To;
     }
 
     private static CoverflowSettings S => App.Settings.Coverflow;
@@ -380,22 +375,19 @@ internal sealed class CompositionCoverflow : ISwitcherView
 
     // ---------------------------------------------------------------- layout and animation
 
-    private double Fit(Node n)
-    {
-        double r = Math.Clamp(S.PreviewToMonitorRatio, 0.05, 1);
-        return Math.Min(Math.Min(r * _width / n.W, r * _height / n.H), 1.5);
-    }
+    private CoverflowLayout At() => new(S, _width, _height, _camZ, _selected, _nodes.Count, i => (_nodes[i].W, _nodes[i].H));
 
     private void Layout(bool initial)
     {
         int count = _nodes.Count;
+        var layout = At();
         if (count == 0) return;
         double yc = -S.VerticalOffset;
         double longest = 0;
         for (int i = 0; i < count; i++)
         {
             var n = _nodes[i];
-            var to = S.Style == CoverflowStyle.Timeline ? TimelinePose(i, count, yc) : CoverflowPose(i, count, yc);
+            var to = layout.Pose(i, yc);
             bool wasHidden = !initial && n.To.Opacity <= 0.01;
             n.To = to;
             if (wasHidden && to.Opacity <= 0.01) continue;   // out of view before and after: nothing to animate
@@ -412,12 +404,12 @@ internal sealed class CompositionCoverflow : ISwitcherView
     /// Composition coordinates: DIPs, y down, origin top-left; the cards rotate around their centre
     /// point (shifted by the pose's pivot), which the pose places at screen centre + (X, -Y, Z).
     /// </summary>
-    private void Animate(Node n, Pose to, bool initial, double seconds)
+    private void Animate(Node n, CoverflowPose to, bool initial, double seconds)
     {
         var v = n.Visual;
         var centre = new Vector3((float)(n.W / 2 + to.Pivot * n.W), (float)(n.H / 2), 0);
         v.CenterPoint = centre;
-        Vector3 Offset(Pose p) => new((float)(_width / 2 + p.X - centre.X), (float)(_height / 2 - p.Y - centre.Y), (float)p.Z);
+        Vector3 Offset(CoverflowPose p) => new((float)(_width / 2 + p.X - centre.X), (float)(_height / 2 - p.Y - centre.Y), (float)p.Z);
         float s = (float)to.Scale;
 
         if (initial)
@@ -483,7 +475,7 @@ internal sealed class CompositionCoverflow : ISwitcherView
         for (int i = 1; i <= EaseSteps; i++)
         {
             float p = i / (float)EaseSteps;
-            float e = (float)Ease(S.Easing, p);
+            float e = (float)CoverflowLayout.Ease(S.Easing, p);
             a.InsertExpressionKeyFrame(p, i == EaseSteps ? "End" : $"Lerp(this.StartingValue, End, {e.ToString(System.Globalization.CultureInfo.InvariantCulture)})", _linear);
         }
     }
@@ -492,21 +484,8 @@ internal sealed class CompositionCoverflow : ISwitcherView
     private void SortScene()
     {
         _scene.Children.RemoveAll();
-        foreach (var n in _nodes.Select((n, i) => (n, d: Depth(i))).OrderByDescending(t => t.d).Select(t => t.n))
+        foreach (var n in _nodes.Select((n, i) => (n, d: At().Depth(i))).OrderByDescending(t => t.d).Select(t => t.n))
             _scene.Children.InsertAtTop(n.Visual);
-    }
-
-    private int Depth(int i)
-    {
-        int count = _nodes.Count;
-        if (S.Style == CoverflowStyle.Timeline) return (i - _selected + count) % count;
-        int k = i - _selected;
-        if (S.LoopingMethod == LoopingMethod.Carousel)
-        {
-            if (k > count / 2) k -= count;
-            if (k < -(count - 1) / 2) k += count;
-        }
-        return Math.Abs(k);
     }
 
     // Accent-coloured border around the selected window, with a gap: a child of that window's
@@ -552,106 +531,6 @@ internal sealed class CompositionCoverflow : ISwitcherView
         _mouseAnchor = new Native.POINT { X = p.X - _monLeft, Y = p.Y - _monTop };
         _mouseMoved = false;
         SetHover(-1);
-    }
-
-    // The two layouts: the same maths as CoverflowWindow (camera distance _camZ, sizes in DIPs).
-
-    private Pose CoverflowPose(int i, int count, double yc)
-    {
-        int k = i - _selected;
-        if (S.LoopingMethod == LoopingMethod.Carousel)
-        {
-            if (k > count / 2) k -= count;
-            if (k < -(count - 1) / 2) k += count;
-        }
-        var n = _nodes[i];
-        double fitSel = Fit(_nodes[_selected]);
-        double s = Fit(n) * Math.Pow(Math.Clamp(S.CoverflowScalingFactor, 0.05, 1), Math.Abs(k));
-        if (k == 0) return new Pose { X = 0, Y = yc, Z = 0, Angle = 0, Pivot = 0, Scale = s, Opacity = 1 };
-
-        int d = Math.Abs(k);
-        double camZ = _camZ;
-        double a = Math.Clamp(S.CoverflowWindowAngle, 0, 89) * Math.PI / 180;
-        double cos = Math.Cos(a), sin = Math.Sin(a);
-        double halfSel = _nodes[_selected].W * fitSel / 2;
-        double limit = _width / 2 - _width * 0.02;
-        int sideCount = S.LoopingMethod == LoopingMethod.Carousel
-            ? (k < 0 ? (count - 1) / 2 : count / 2)
-            : (k < 0 ? _selected : count - 1 - _selected);
-
-        double f = Math.Clamp(S.CoverflowScalingFactor, 0.05, 1);
-        double sideH = _nodes[_selected].H * fitSel * f;
-        double sDesired = sideH / n.H;
-        double hw = n.W * sDesired / 2;
-        double maxHalf = Math.Max(40, (limit - halfSel) / (cos + sin * limit / camZ) / 2);
-        if (hw > maxHalf) { sDesired *= maxHalf / hw; hw = maxHalf; }
-        s = sDesired;
-
-        var first = _nodes[(_selected + (k < 0 ? -1 : 1) + count) % count];
-        double hw1 = Math.Min(first.W * (sideH / first.H) / 2, maxHalf);
-        double inner1 = (halfSel + 12) * (camZ + hw1 * sin) / camZ;
-        double innerMax = limit * (camZ - hw1 * sin) / camZ - 2 * hw1 * cos;
-        double sideBySide = 2 * hw1 * cos + 8;
-        double spacing = sideCount > 1
-            ? Math.Min(sideBySide, Math.Max(Math.Max(1, S.CoverflowOffsetWidth), (innerMax - inner1) / (sideCount - 1)))
-            : 0;
-        double x = inner1 + (d - 1) * spacing + hw * cos;
-        return new Pose
-        {
-            X = k < 0 ? -x : x, Y = yc, Z = 0,
-            Angle = k < 0 ? S.CoverflowWindowAngle : -S.CoverflowWindowAngle, Pivot = 0, Scale = s,
-            Opacity = d > 12 ? 0 : 1,
-        };
-    }
-
-    private Pose TimelinePose(int i, int count, double yc)
-    {
-        int k = (i - _selected + count) % count;
-        var n = _nodes[i];
-        double f = Math.Clamp(S.TimelineScalingFactor, 0.05, 1);
-        double step = S.TimelineScaleWithDistance ? Math.Sqrt(k) : k;
-        double s = Fit(n) * (S.TimelineScaleWithDistance ? Math.Pow(f, k) : 1);
-        double ang = S.TimelineAngle * Math.PI / 180;
-        double d = S.TimelineDistance;
-        double r = Math.Clamp(S.PreviewToMonitorRatio, 0.05, 1);
-        double baseLeft = -r * _width / 2 + _width * 0.04;
-        double baseTop = yc + r * _height / 2 - _height * 0.02;
-        double left = baseLeft - d * Math.Cos(ang) * step;
-        double top = baseTop + d * Math.Sin(ang) * step;
-        return new Pose
-        {
-            X = left, Y = top - n.H * s / 2, Z = -k * 12,
-            Angle = S.TimelineTiltAngle, Pivot = -0.5, Scale = s,
-            Opacity = k > 10 ? 0 : 1,
-        };
-    }
-
-    internal static double Ease(Easing e, double t)
-    {
-        const double c1 = 1.70158, c3 = c1 + 1;
-        return e switch
-        {
-            Easing.Linear => t,
-            Easing.EaseOutQuad => 1 - (1 - t) * (1 - t),
-            Easing.EaseOutCubic => 1 - Math.Pow(1 - t, 3),
-            Easing.EaseInOutCubic => t < 0.5 ? 4 * t * t * t : 1 - Math.Pow(-2 * t + 2, 3) / 2,
-            Easing.EaseOutQuint => 1 - Math.Pow(1 - t, 5),
-            Easing.EaseInOutQuint => t < 0.5 ? 16 * Math.Pow(t, 5) : 1 - Math.Pow(-2 * t + 2, 5) / 2,
-            Easing.EaseOutExpo => t >= 1 ? 1 : 1 - Math.Pow(2, -10 * t),
-            Easing.EaseOutBack => 1 + c3 * Math.Pow(t - 1, 3) + c1 * Math.Pow(t - 1, 2),
-            Easing.EaseOutElastic => t is 0 or 1 ? t : Math.Pow(2, -10 * t) * Math.Sin((t * 10 - 0.75) * (2 * Math.PI / 3)) + 1,
-            Easing.EaseOutBounce => Bounce(t),
-            _ => t,
-        };
-
-        static double Bounce(double x)
-        {
-            const double n1 = 7.5625, d1 = 2.75;
-            if (x < 1 / d1) return n1 * x * x;
-            if (x < 2 / d1) return n1 * (x -= 1.5 / d1) * x + 0.75;
-            if (x < 2.5 / d1) return n1 * (x -= 2.25 / d1) * x + 0.9375;
-            return n1 * (x -= 2.625 / d1) * x + 0.984375;
-        }
     }
 
     // ---------------------------------------------------------------- title and icon
@@ -736,7 +615,7 @@ internal sealed class CompositionCoverflow : ISwitcherView
     private int HitTest(double px, double py)
     {
         double cx = _width / 2, cy = _height / 2;
-        foreach (var (n, i) in _nodes.Select((n, i) => (n, i)).OrderBy(t => Depth(t.i)))
+        foreach (var (n, i) in _nodes.Select((n, i) => (n, i)).OrderBy(t => At().Depth(t.i)))
         {
             var p = n.To;
             if (p.Opacity < 0.01) continue;

@@ -65,6 +65,18 @@ internal static class ToolTests
 {
     public static void Run()
     {
+        int runs = 0;
+        long now = 0;
+        var value = new AppSettings();
+        var apply = new ApplyOnChange(_ => { }) { Now = () => now };
+        void Go(bool fail = false) => apply.Run("x", () => value.Launcher, () => { runs++; if (fail) throw new IOException(); });
+        Go(); Go();
+        value.Launcher.IncludeSettingsApp ^= true;
+        Go(fail: true); Go(); Go();
+        now += 3_600_001;
+        Go(); Go();
+        Check("a feature is applied when its settings change, after a failure, and hourly", runs == 4, $"{runs} runs");
+
         var pids = CompactExplorer.AttachedPids("pid 10: already attached\r\npid 11: connection 1: 0x00000000\npid 11: 2 connection(s)\npid 12: 0 connection(s)\npid 13: access denied\n");
         Check("the injector's output says which processes worked", pids.SetEquals([10u, 11u]), string.Join(",", pids));
 

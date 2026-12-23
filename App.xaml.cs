@@ -510,32 +510,43 @@ public partial class App : Application
         t.Start();
     }
 
-    /// <summary>Starts or stops the desktop, placement and launcher features to match the settings.</summary>
+    /// <summary>
+    /// Makes every feature match the settings; called on each change. Features that only start or stop
+    /// something do that check themselves. The ones that write to the registry or to files, or reload things, are
+    /// skipped while their own settings are the same.
+    /// </summary>
     internal static void ApplyFeatureSettings()
     {
+        var t = Settings.Tools;
         Desktops?.ApplySettings();
         Placement?.ApplySettings();
-        if (Settings.Launcher.Enabled) { if (Launcher is null) Launcher = new StartLauncher(Settings); else Launcher.Reload(); }
-        else { Launcher?.Dispose(); Launcher = null; }
+        Changes.Run("launcher", () => Settings.Launcher, () =>
+        {
+            if (!Settings.Launcher.Enabled) { Launcher?.Dispose(); Launcher = null; }
+            else if (Launcher is null) Launcher = new StartLauncher(Settings);
+            else Launcher.Reload();
+        });
         Awake?.Apply();
         OnTop?.ApplySettings();
         Zones?.ApplySettings();
         Clips?.ApplySettings();
         Glass?.ApplySettings();
         Eyes?.ApplySettings();
-        try { Features.Tools.ExplorerAddons.Apply(Settings); } catch (Exception ex) { Log("explorer add-ons: " + ex.Message); }
-        try { Features.Tools.NilesoftShell.Apply(Settings); } catch (Exception ex) { Log("nilesoft: " + ex.Message); }
-        try { Features.Tools.FileConverterTool.Apply(Settings); } catch (Exception ex) { Log("file converter: " + ex.Message); }
-        try { Features.Tools.Wallpapers.Apply(Settings); } catch (Exception ex) { Log("wallpapers: " + ex.Message); }
+        Changes.Run("explorer add-ons", () => t.ExplorerAddons, () => Features.Tools.ExplorerAddons.Apply(Settings));
+        Changes.Run("nilesoft", () => t.ContextMenu, () => Features.Tools.NilesoftShell.Apply(Settings));
+        Changes.Run("file converter", () => t.FileConverter, () => Features.Tools.FileConverterTool.Apply(Settings));
+        Changes.Run("wallpapers", () => t.Wallpaper, () => Features.Tools.Wallpapers.Apply(Settings));
         try
         {
-            if (Settings.Tools.CompactExplorer.Enabled) CompactExplorer ??= new Features.Tools.CompactExplorer();
-            CompactExplorer?.Apply(Settings.Tools.CompactExplorer.Enabled);
-            CompactExplorer?.ApplyHomeInNavigationPane(Settings.Tools.CompactExplorer.Enabled && Settings.Tools.CompactExplorer.HideHomeInNavigationPane);
+            if (t.CompactExplorer.Enabled) CompactExplorer ??= new Features.Tools.CompactExplorer();
+            CompactExplorer?.Apply(t.CompactExplorer.Enabled);
+            CompactExplorer?.ApplyHomeInNavigationPane(t.CompactExplorer.Enabled && t.CompactExplorer.HideHomeInNavigationPane);
         }
         catch (Exception ex) { Log("compact explorer: " + ex.Message); }
-        Features.Tools.LocksmithMenu.Apply(Settings.Tools.Locksmith.Enabled, Settings.Tools.Locksmith.ExtendedMenuOnly);
+        Changes.Run("locksmith menu", () => t.Locksmith, () => Features.Tools.LocksmithMenu.Apply(t.Locksmith.Enabled, t.Locksmith.ExtendedMenuOnly));
     }
+
+    private static readonly Services.ApplyOnChange Changes = new(Log);
 
     private System.Windows.Threading.DispatcherTimer? _explorerTimer;
 
