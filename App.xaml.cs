@@ -534,9 +534,15 @@ public partial class App : Application
         Clips?.ApplySettings();
         Glass?.ApplySettings();
         Eyes?.ApplySettings();
-        Changes.Run("explorer add-ons", () => t.ExplorerAddons, () => Features.Tools.ExplorerAddons.Apply(Settings));
-        Changes.Run("nilesoft", () => t.ContextMenu, () => Features.Tools.NilesoftShell.Apply(Settings));
-        Changes.Run("file converter", () => t.FileConverter, () => Features.Tools.FileConverterTool.Apply(Settings));
+        // Only defaults, because the settings file was in use: don't unregister what the real ones have on.
+        if (Settings.NotLoaded) Log("settings not loaded: Explorer menus and add-ons stay as they are");
+        else
+        {
+            Changes.Run("explorer add-ons", () => t.ExplorerAddons, () => Features.Tools.ExplorerAddons.Apply(Settings));
+            Changes.Run("nilesoft", () => t.ContextMenu, () => Features.Tools.NilesoftShell.Apply(Settings));
+            Changes.Run("file converter", () => t.FileConverter, () => Features.Tools.FileConverterTool.Apply(Settings));
+            Changes.Run("locksmith menu", () => t.Locksmith, () => Features.Tools.LocksmithMenu.Apply(t.Locksmith.Enabled, t.Locksmith.ExtendedMenuOnly));
+        }
         Changes.Run("wallpapers", () => t.Wallpaper, () => Features.Tools.Wallpapers.Apply(Settings));
         try
         {
@@ -545,7 +551,6 @@ public partial class App : Application
             CompactExplorer?.ApplyHomeInNavigationPane(t.CompactExplorer.Enabled && t.CompactExplorer.HideHomeInNavigationPane);
         }
         catch (Exception ex) { Log("compact explorer: " + ex.Message); }
-        Changes.Run("locksmith menu", () => t.Locksmith, () => Features.Tools.LocksmithMenu.Apply(t.Locksmith.Enabled, t.Locksmith.ExtendedMenuOnly));
     }
 
     private static readonly Services.ApplyOnChange Changes = new(Log);
