@@ -46,6 +46,8 @@ internal sealed class PagesView : ScrollableControl
         Resize += (_, _) => Layout();
     }
 
+    private int _first, _last = -1;   // pages in view, from the last paint
+
     internal int LoadedPages => _pages.Count(p => p is not null);
 
     private Bitmap? Page(int index)
@@ -53,9 +55,10 @@ internal sealed class PagesView : ScrollableControl
         if (_pages[index] is { } ready || _load is null) return _pages[index];
         try { _pages[index] = _load(index); }
         catch { return null; }   // one damaged page: its place stays empty
-        while (LoadedPages > KeepLoaded)
+        bool Visible(int i) => i >= _first && i <= _last;   // never dropped: it would be drawn again on every repaint
+        while (LoadedPages > Math.Max(KeepLoaded, _last - _first + 1))
         {
-            int far = Enumerable.Range(0, _pages.Length).Where(i => _pages[i] is not null).MaxBy(i => Math.Abs(i - index));
+            int far = Enumerable.Range(0, _pages.Length).Where(i => _pages[i] is not null && i != index && !Visible(i)).MaxBy(i => Math.Abs(i - index));
             _pages[far]!.Dispose();
             _pages[far] = null;
         }
@@ -86,6 +89,13 @@ internal sealed class PagesView : ScrollableControl
         g.InterpolationMode = InterpolationMode.HighQualityBicubic;
         g.PixelOffsetMode = PixelOffsetMode.HighQuality;
         int y = Gap + AutoScrollPosition.Y;
+        _first = _pages.Length; _last = -1;
+        for (int i = 0, t = y; i < _pages.Length; i++)
+        {
+            int height = SizeOf(_sizes[i]).Height;
+            if (t + height >= 0 && t <= ClientSize.Height) { _first = Math.Min(_first, i); _last = i; }
+            t += height + Gap;
+        }
         for (int i = 0; i < _pages.Length; i++)
         {
             var s = SizeOf(_sizes[i]);

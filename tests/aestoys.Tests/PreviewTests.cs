@@ -77,5 +77,13 @@ internal static class PreviewTests
         for (int y = 0; y < 30; y++) { view.AutoScrollPosition = new Point(0, y * 430); view.DrawToBitmap(shot, new Rectangle(0, 0, 320, 500)); }
         Check("pdf pages are drawn when scrolled to", first is > 0 and <= 3 && mid.B > 200 && mid.G < 60, $"{first} at first, colour {mid}, scrolled {scrolled} of {view.AutoScrollMinSize.Height}, visible {view.Visible}, {drawn} drawn");
         Check("only a few pdf pages stay in memory", view.LoadedPages <= 6, $"{view.LoadedPages}");
+
+        int slides = 0;   // wide, low pages in a tall pane: more than 6 in view at once
+        using var tall = new PagesView(Enumerable.Repeat(new Size(300, 40), 30), i => { slides++; return new Bitmap(30, 4); }, Color.White, true) { Size = new Size(320, 500) };
+        tall.CreateControl();
+        tall.DrawToBitmap(shot, new Rectangle(0, 0, 320, 500));
+        int once = slides;
+        tall.DrawToBitmap(shot, new Rectangle(0, 0, 320, 500));
+        Check("pages in view aren't drawn again on a repaint", once > 6 && slides == once, $"{once} pages, {slides} drawn");
     }
 }

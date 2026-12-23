@@ -8,11 +8,11 @@ Nothing here is published, installed or pushed.
 
 | Module | Audited |
 | --- | --- |
-| App, Services, Interop, Pages, ShellExt | |
-| Alt+Tab, Desktops, Shell, Clipboard | |
+| App, Services, Interop, Pages, ShellExt | yes |
+| Alt+Tab, Desktops, Shell, Clipboard | yes |
 | Tools (windows, wallpapers, OCR, colours, Awake, eye rest, Explorer) | yes |
 | Native/FileConverter | |
-| Native/ExplorerCompact, NilesoftShell patches | |
+| Native/ExplorerCompact, NilesoftShell patches | yes |
 | Resource sweep (every acquire and its release) | yes |
 
 ## Findings
@@ -40,3 +40,14 @@ Nothing here is published, installed or pushed.
 | 19 | Features/Tools/LocksmithScanner.cs NameQuery | A helper thread given up on never ended, even after its call returned | leak | low | fixed (build) |
 | 20 | Features/Tools/TextExtractor.cs RecognizeAsync path | If Windows OCR fails, Gemini isn't tried ("Gemini corrects Windows OCR"), and its error hides Gemini's | bug | low | needs your decision: Text Extractor's behaviour is off limits |
 | 21 | Features/Tools/ZoneEditorWindow.cs:57 | Editor may open at the wrong size on a monitor with other scaling | bug | low | suspected, not reproduced |
+| 22 | App.xaml.cs OnStartup, Listen | Administrator mode: a normal copy crashed on the elevated copy's mutex, and --exit, --clipboard and the like never reached it | bug | medium | fixed (test of the permissions; not run elevated) |
+| 23 | Pages/GeneralPage.xaml.cs OnStartupChanged | "Run on startup" could register an administrator task for a folder any program can write to | security | medium | fixed (build); an elevated copy started from such a folder is now logged |
+| 24 | Features/Desktops/DesktopController.cs ExplorerWatcher | Changing the main monitor's scaling also broadcasts TaskbarCreated: aestoys restarted itself and lost its open windows | bug | medium | fixed (build; broadcast documented by Microsoft, not reproduced) |
+| 25 | Features/Desktops/DesktopController.cs ExplorerWatcher | Administrator mode: Windows kept Explorer's restart message from aestoys | bug | medium | fixed (build; not run elevated) |
+| 26 | App.xaml.cs | A failed write of the startup entry left aestoys running with no features and no tray icon | bug | low | fixed (build) |
+| 27 | Services/Startup.cs | With the startup task gone, neither startup nor administrator mode could be turned off | bug | low | fixed (test) |
+| 28 | App.xaml.cs RestartAfterExplorer | See-through windows without "Remember" stayed so after an Explorer restart | bug | low | fixed (build) |
+| 29 | Pages/ToolsPage.cs AwakeTool | Mode showed "Off" while a timer started from the tray was running, and Off did nothing | bug | low | fixed (build) |
+| 30 | Pages/ToolsPage.cs | A page loaded twice in a row kept the closed settings window in memory | leak | low | fixed (build) |
+| 31 | ShellExt/ImagePreview.cs | PDF preview: with more than 6 pages in view, every repaint drew pages again | performance | low | fixed (test) |
+| 32 | Interop/MouseHook.cs SendClick | With swapped mouse buttons, Grab And Move's replayed click was the other button | bug | low | fixed (build; not tried with swapped buttons) |

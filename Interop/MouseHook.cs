@@ -118,6 +118,8 @@ internal sealed class MouseHook : IDisposable
     /// <summary>Sends a click of <paramref name="button"/> (1 left, 2 right, 3 middle), tagged as ours.</summary>
     public static void SendClick(int button)
     {
+        // The hook tells the buttons apart by what they do, SendInput by where they are.
+        if (button != 3 && Win32.GetSystemMetrics(23 /* SM_SWAPBUTTON */) != 0) button = 3 - button;
         uint down = button switch { 2 => 0x0008u, 3 => 0x0020u, _ => 0x0002u };
         var inputs = new Native.INPUT[2];
         for (int i = 0; i < 2; i++)

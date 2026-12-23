@@ -39,7 +39,7 @@ public abstract class ToolsPage : Page
         _root.Children.Add(Note(intro));
 
         // Shown again, or changed from the tray menu while shown: show the current values.
-        Loaded += (_, _) => { Sync(); App.SettingsChangedElsewhere += Sync; };
+        Loaded += (_, _) => { Sync(); App.SettingsChangedElsewhere -= Sync; App.SettingsChangedElsewhere += Sync; };   // Loaded can come twice in a row
         Unloaded += (_, _) => App.SettingsChangedElsewhere -= Sync;
     }
 
@@ -217,10 +217,14 @@ public abstract class ToolsPage : Page
             () => T.Awake.Enabled, v => T.Awake.Enabled = v, body =>
             {
                 // "For a set time" is there only while a time is running, so that Off can be chosen then.
-                bool timed = T.Awake.Mode is AwakeMode.Timed or AwakeMode.Until;
-                string[] modes = ["Off (use the power plan)", "Indefinitely", .. timed ? new[] { "For a set time (from the tray menu)" } : []];
-                body.Children.Add(Choice("Mode", modes, () => T.Awake.Mode switch { AwakeMode.Indefinite => 1, AwakeMode.Timed or AwakeMode.Until when timed => 2, _ => 0 },
-                    v => { if (v == 1) App.Awake?.SetIndefinite(); else if (v == 0) App.Awake?.SetOff(); }));
+                static bool Timed() => T.Awake.Mode is AwakeMode.Timed or AwakeMode.Until;
+                body.Children.Add(Choice("Mode", ["Off (use the power plan)", "Indefinitely"], () => Timed() ? 2 : T.Awake.Mode == AwakeMode.Indefinite ? 1 : 0,
+                    v => { if (v == 1) App.Awake?.SetIndefinite(); else if (v == 0) App.Awake?.SetOff(); },
+                    c =>
+                    {
+                        if (Timed() && c.Items.Count == 2) c.Items.Add("For a set time (from the tray menu)");
+                        else if (!Timed() && c.Items.Count == 3) c.Items.RemoveAt(2);
+                    }));
                 body.Children.Add(Switch("Keep the screen on", () => T.Awake.KeepDisplayOn, v => T.Awake.KeepDisplayOn = v));
             });
     }
@@ -510,13 +514,14 @@ public abstract class ToolsPage : Page
         return Row(label, p);
     }
 
-    private UIElement Choice(string label, IReadOnlyList<string> options, Func<int> get, Action<int> set)
+    private UIElement Choice(string label, IReadOnlyList<string> options, Func<int> get, Action<int> set, Action<ComboBox>? refresh = null)
     {
         var c = new ComboBox { MinWidth = 200, VerticalAlignment = VerticalAlignment.Center };
         foreach (var o in options) c.Items.Add(o);
-        c.SelectedIndex = Math.Clamp(get(), 0, options.Count - 1);
+        void Show() { refresh?.Invoke(c); c.SelectedIndex = Math.Clamp(get(), 0, c.Items.Count - 1); }
+        Show();
         c.SelectionChanged += (_, _) => { if (c.SelectedIndex >= 0) Changed(() => set(c.SelectedIndex)); };
-        _sync.Add(() => c.SelectedIndex = Math.Clamp(get(), 0, options.Count - 1));
+        _sync.Add(Show);
         return Row(label, c);
     }
 
