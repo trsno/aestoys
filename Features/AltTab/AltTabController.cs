@@ -94,9 +94,13 @@ internal sealed class AltTabController : IDisposable
 
     private static bool IsDown(int vk) => (Native.GetAsyncKeyState(vk) & 0x8000) != 0;
 
+    private readonly HeldKeys _held = new();   // hook thread only
+
     private bool OnKey(int vk, bool isDown, bool altDown, bool injected)
     {
         if (injected) return false;
+        // Keys that acted on the switcher: held down, they'd close the next window too, or reach the window just switched to.
+        if (isDown ? _held.IsRepeat(vk) : _held.Release(vk)) return true;
         if (!_active && !_settings.AltTabPerMonitorEnabled) return false;
 
         if (isDown)
@@ -121,6 +125,7 @@ internal sealed class AltTabController : IDisposable
 
             if (_active)
             {
+                if (vk is Native.VK_ESCAPE or Native.VK_RETURN or VK_Q or VK_F4 or VK_D) _held.Press(vk);
                 switch (vk)
                 {
                     case Native.VK_ESCAPE:
@@ -173,7 +178,7 @@ internal sealed class AltTabController : IDisposable
         IntPtr fg = Native.GetForegroundWindow();
         if (_items.Count == 0) _index = -1;
         else if (reverse) _index = _items.Count - 1;
-        else if (_items[0].Hwnd == fg && _items.Count > 1) _index = 1;
+        else if (WindowEnumerator.Target(_items[0].Hwnd) == fg && _items.Count > 1) _index = 1;
         else _index = 0;
 
         _showDelay.Stop();
@@ -345,7 +350,7 @@ internal sealed class AltTabController : IDisposable
     private void CloseSelected()
     {
         if (_index < 0 || _index >= _items.Count) return;
-        Native.PostMessage(_items[_index].Hwnd, Native.WM_CLOSE, IntPtr.Zero, IntPtr.Zero);
+        Native.PostMessage(WindowEnumerator.Target(_items[_index].Hwnd), Native.WM_CLOSE, IntPtr.Zero, IntPtr.Zero);
         // A new list: the grid binds to it, and WPF ignores the same instance set again.
         _items = [.. _items];
         _items.RemoveAt(_index);
@@ -359,14 +364,15 @@ internal sealed class AltTabController : IDisposable
     {
         HideView();
         foreach (var item in _items)
-            if (!item.IsMinimized) Native.ShowWindow(item.Hwnd, Native.SW_MINIMIZE);
+            if (!item.IsMinimized) Native.ShowOther(item.Hwnd, Native.SW_MINIMIZE);
         _items = new();
     }
 
     internal static void Activate(IntPtr hwnd)
     {
         if (!Native.IsWindow(hwnd)) return;
-        if (Native.IsIconic(hwnd)) Native.ShowWindow(hwnd, Native.SW_RESTORE);
+        if (Native.IsIconic(hwnd)) Native.ShowOther(hwnd, Native.SW_RESTORE);
+        hwnd = WindowEnumerator.Target(hwnd);
 
         if (Native.SetForegroundWindow(hwnd) && Native.GetForegroundWindow() == hwnd) return;
 
@@ -383,6 +389,7 @@ internal sealed class AltTabController : IDisposable
     {
         _showDelay.Stop();
         _release.Stop();
+        _altCheck.Stop();
         _grid?.CloseView();
         _coverflow?.CloseView();
     }

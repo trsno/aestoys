@@ -96,11 +96,12 @@ internal sealed class StartLauncher : IDisposable
         }
         catch (Exception e) { App.Log("launcher: " + e.Message); }
         _items = items;
+        _iconTries = 0;
         foreach (var b in _icons) b?.Dispose();
         _icons = new List<Bitmap?>(new Bitmap?[items.Count]);
     }
 
-    private int _iconGen;
+    private int _iconGen, _iconTries;
     private static readonly TimeSpan FastTick = TimeSpan.FromMilliseconds(20), SlowTick = TimeSpan.FromMilliseconds(100), IdleTick = TimeSpan.FromSeconds(2);
 
 
@@ -115,12 +116,13 @@ internal sealed class StartLauncher : IDisposable
         var items = _items;
         var sources = items.Select(i => i.IconSource).ToList();
         var ui = Dispatcher.CurrentDispatcher;
-        System.Threading.Tasks.Task.Run(() => LoadCachedIcons(sources, px)).ContinueWith(t => ui.BeginInvoke(() =>
+        System.Threading.Tasks.Task.Run(() => (Icons: LoadCachedIcons(sources, px), Done: File.Exists(Path.Combine(CacheDir(sources, px), "done")))).ContinueWith(t => ui.BeginInvoke(() =>
         {
             if (t.IsFaulted) { App.Log("launcher icons: " + t.Exception?.GetBaseException().Message); return; }
-            if (gen != _iconGen || !ReferenceEquals(items, _items)) { foreach (var b in t.Result) b?.Dispose(); return; }   // outdated
+            if (gen != _iconGen || !ReferenceEquals(items, _items)) { foreach (var b in t.Result.Icons) b?.Dispose(); return; }   // outdated
             foreach (var b in _icons) b?.Dispose();
-            _icons = t.Result;
+            _icons = t.Result.Icons;
+            if (!t.Result.Done && ++_iconTries < 3) _iconPx = 0;   // the helper was slow or failed: look again when the bar is next shown
             if (_shown && _geo is { } g) Draw(g);
         }));
     }

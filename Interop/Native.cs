@@ -113,6 +113,9 @@ internal static class Native
     [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
     [DllImport("user32.dll")] public static extern bool BringWindowToTop(IntPtr hWnd);
     [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+    [DllImport("user32.dll")] private static extern bool ShowWindowAsync(IntPtr hWnd, int nCmdShow);
+    /// <summary>ShowWindow for another app's window: doesn't wait for one that has stopped responding.</summary>
+    public static bool ShowOther(IntPtr hWnd, int nCmdShow) => IsHungAppWindow(hWnd) ? ShowWindowAsync(hWnd, nCmdShow) : ShowWindow(hWnd, nCmdShow);
     [DllImport("user32.dll")] public static extern void SwitchToThisWindow(IntPtr hWnd, bool fUnknown);
     [DllImport("user32.dll")] public static extern bool AttachThreadInput(uint idAttach, uint idAttachTo, bool fAttach);
     [DllImport("kernel32.dll")] public static extern uint GetCurrentThreadId();

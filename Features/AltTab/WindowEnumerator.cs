@@ -43,6 +43,17 @@ internal static class WindowEnumerator
         return result;
     }
 
+    [DllImport("user32.dll")] private static extern IntPtr GetLastActivePopup(IntPtr hwnd);
+
+    /// <summary>The window to switch to: a window waiting for its dialog is disabled, and its dialog (an owned
+    /// window, so not listed itself) takes the keyboard.</summary>
+    internal static IntPtr Target(IntPtr hwnd)
+    {
+        if ((Native.GetWindowLongPtr(hwnd, Native.GWL_STYLE).ToInt64() & Native.WS_DISABLED) == 0) return hwnd;
+        IntPtr popup = GetLastActivePopup(hwnd);
+        return popup != IntPtr.Zero && Native.IsWindowVisible(popup) ? popup : hwnd;
+    }
+
     private static bool IsAltTabWindow(IntPtr hwnd)
     {
         if (!Native.IsWindowVisible(hwnd)) return false;
@@ -55,7 +66,7 @@ internal static class WindowEnumerator
 
         if ((ex & Native.WS_EX_TOOLWINDOW) != 0 && !appWindow) return false;
         if ((ex & Native.WS_EX_NOACTIVATE) != 0 && !appWindow) return false;
-        if ((style & Native.WS_DISABLED) != 0) return false;
+        if ((style & Native.WS_DISABLED) != 0 && Target(hwnd) == hwnd) return false;
         if (Native.GetWindow(hwnd, Native.GW_OWNER) != IntPtr.Zero && !appWindow) return false;
 
         // Cloaked windows: UWP apps that are suspended, windows on other virtual desktops, etc.

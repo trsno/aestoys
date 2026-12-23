@@ -51,3 +51,20 @@ Nothing here is published, installed or pushed.
 | 30 | Pages/ToolsPage.cs | A page loaded twice in a row kept the closed settings window in memory | leak | low | fixed (build) |
 | 31 | ShellExt/ImagePreview.cs | PDF preview: with more than 6 pages in view, every repaint drew pages again | performance | low | fixed (test) |
 | 32 | Interop/MouseHook.cs SendClick | With swapped mouse buttons, Grab And Move's replayed click was the other button | bug | low | fixed (build; not tried with swapped buttons) |
+| 33 | Features/Clipboard/QuickPasteWindow.cs Open | Win+V while the list was open made the list its own paste target: the pick wasn't pasted | bug | high | fixed (build) |
+| 34 | Features/Clipboard/QuickPasteWindow.cs OnKey, Load | Enter, Ctrl+number and Delete right after typing acted on the list from before; a clip coming in moved the selection or dropped a pending Enter | bug | medium | fixed (build) |
+| 35 | Features/Clipboard/ClipboardHistory.cs Capture | A copy was missing from the history when another app kept the clipboard for over 0.2 s | bug | medium | fixed (build): tried again up to 4 times |
+| 36 | Features/AltTab/WindowEnumerator.cs, AltTabController.cs | An app with a dialog open wasn't in Alt+Tab at all | bug | medium | fixed (build) |
+| 37 | Features/AltTab/AltTabController.cs Activate, ShowDesktop | Restoring or minimising a window that has stopped responding hung aestoys, hotkeys included | bug | medium | fixed (build) |
+| 38 | Features/AltTab/CompositionCoverflow.cs ShowOn | After a graphics driver restart or update Coverflow showed no pictures until it was idle for a minute | bug | medium | fixed (build; no driver restart tried) |
+| 39 | Features/Desktops/StartLauncher.cs LoadIcons | One slow start of the icon helper left the Start-button bar without icons for the whole session | bug | medium | fixed (build): up to 3 tries |
+| 40 | Features/Clipboard/ClipboardStore.cs Add | A screenshot was compressed twice, holding the lock the list waits for | performance | low | fixed (existing store tests) |
+| 41 | Features/Clipboard/QuickPasteWindow.cs ClipItem | The hidden list kept up to 20,001 characters of every clip | memory | low | fixed (build) |
+| 42 | Features/Clipboard/QuickPasteWindow.cs | Double-clicking the scroll bar pasted a clip | bug | low | fixed (build) |
+| 43 | Features/Clipboard/QuickPasteWindow.cs Remove | A clip deleted while the list was loading came back in it | bug | low | fixed (build) |
+| 44 | Features/AltTab/AltTabController.cs OnKey | Q or F4 held down closed window after window; Enter, Esc or D held down reached the window switched to | bug | low | fixed (build; key memory has its own tests) |
+| 45 | Features/AltTab (wheel) | A touchpad's small scroll steps each moved the switcher a whole window | bug | low | fixed (test; no touchpad tried) |
+| 46 | Features/Shell/ShellInfo.cs Toast | Messages near the screen's right or bottom edge were cut off | bug | low | fixed (build) |
+| 47 | Features/Clipboard/ClipboardHistory.cs Describe | Leftover memory after the text's end was listed and pasted as text | bug | low | fixed (test) |
+| 48 | Features/Shell/LayeredWindow.cs Update | Two device contexts leaked if the bitmap couldn't be made | leak | low | fixed (build) |
+| 49 | Features/AltTab/AltTabController.cs Dispose | The Alt check timer wasn't stopped | leak | low | fixed (build) |

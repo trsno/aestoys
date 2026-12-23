@@ -77,7 +77,14 @@ internal static class Toast
             using var fmt = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center };
             g.DrawString(text, font, fg, new RectangleF(0, 0, w, h), fmt);
         }
-        _window.Update(bmp, pt.X + (int)(16 * s), pt.Y + (int)(20 * s));
+        int x = pt.X + (int)(16 * s), y = pt.Y + (int)(20 * s);
+        var mi = new Native.MONITORINFO { cbSize = System.Runtime.InteropServices.Marshal.SizeOf<Native.MONITORINFO>() };
+        if (Native.GetMonitorInfo(Native.MonitorFromPoint(pt, Native.MONITOR_DEFAULTTONEAREST), ref mi))
+        {
+            x = Math.Max(mi.rcMonitor.Left, Math.Min(x, mi.rcMonitor.Right - w));
+            if (y + h > mi.rcMonitor.Bottom) y = pt.Y - h - (int)(4 * s);   // above the mouse
+        }
+        _window.Update(bmp, x, y);
 
         _timer ??= new DispatcherTimer(DispatcherPriority.Normal, Dispatcher.CurrentDispatcher);
         _timer.Stop();

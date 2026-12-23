@@ -44,6 +44,7 @@ internal sealed class CoverflowWindow : Window, ISwitcherView
     }
 
     private readonly Grid _root = new();
+    private WheelSteps _wheel;
     private readonly Rectangle _dim = new() { Fill = Brushes.Black };
     private readonly Viewport3D _viewport = new() { ClipToBounds = false };
     private readonly ModelVisual3D _scene = new();
@@ -110,7 +111,7 @@ internal sealed class CoverflowWindow : Window, ISwitcherView
         Content = _root;
 
         _root.MouseLeftButtonUp += OnClick;
-        _root.MouseWheel += (_, e) => Scrolled?.Invoke(e.Delta > 0 ? -1 : 1);
+        _root.MouseWheel += (_, e) => { if (_wheel.Turn(e.Delta) is not 0 and var turn) Scrolled?.Invoke(turn); };
 
         SourceInitialized += (_, _) =>
         {

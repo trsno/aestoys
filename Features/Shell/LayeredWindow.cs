@@ -39,13 +39,17 @@ internal class LayeredWindow : Forms.NativeWindow, IDisposable
     {
         IntPtr screen = Win32.GetDC(IntPtr.Zero);
         IntPtr mem = Win32.CreateCompatibleDC(screen);
-        IntPtr hbm = bmp.GetHbitmap(Color.FromArgb(0));
-        IntPtr old = Win32.SelectObject(mem, hbm);
-        try { UpdateFromDc(mem, x, y, bmp.Width, bmp.Height, opaque); }
+        IntPtr hbm = IntPtr.Zero, old = IntPtr.Zero;
+        try
+        {
+            hbm = bmp.GetHbitmap(Color.FromArgb(0));
+            old = Win32.SelectObject(mem, hbm);
+            UpdateFromDc(mem, x, y, bmp.Width, bmp.Height, opaque);
+        }
         finally
         {
-            Win32.SelectObject(mem, old);
-            Win32.DeleteObject(hbm);
+            if (old != IntPtr.Zero) Win32.SelectObject(mem, old);
+            if (hbm != IntPtr.Zero) Win32.DeleteObject(hbm);
             Win32.DeleteDC(mem);
             Win32.ReleaseDC(IntPtr.Zero, screen);
         }

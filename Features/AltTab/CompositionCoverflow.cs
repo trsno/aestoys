@@ -157,6 +157,11 @@ internal sealed class CompositionCoverflow : ISwitcherView
         long t0 = Perf.Now;
         ClearScene();
         if (Perf.Enabled) Perf.Log("composition coverflow: before device " + Mem());
+        if (DeviceLost())
+        {
+            App.Log("coverflow: the graphics device was lost (driver restarted or updated), making a new one");
+            ReleaseDevice();
+        }
         EnsureDevice();
         if (Perf.Enabled) Perf.Log("composition coverflow: after device " + Mem());
 
@@ -233,6 +238,17 @@ internal sealed class CompositionCoverflow : ISwitcherView
     public void CloseView()
     {
         HideView();
+        ReleaseDevice();
+        _target.Dispose();
+        _comp.Dispose();
+        _host.DestroyHandle();
+    }
+
+    private unsafe bool DeviceLost() =>
+        _d3d != IntPtr.Zero && ((delegate* unmanaged[Stdcall]<IntPtr, int>)(*(IntPtr**)_d3d)[39])(_d3d) != 0;   // GetDeviceRemovedReason
+
+    private void ReleaseDevice()
+    {
         foreach (var e in _surfaces.Values) e.Surface.Dispose();
         _surfaces.Clear();
         _titleSurface?.Dispose(); _titleSurface = null;
@@ -240,9 +256,6 @@ internal sealed class CompositionCoverflow : ISwitcherView
         _gfx?.Dispose(); _gfx = null;
         if (_d3dContext != IntPtr.Zero) { Marshal.Release(_d3dContext); _d3dContext = IntPtr.Zero; }
         if (_d3d != IntPtr.Zero) { Marshal.Release(_d3d); _d3d = IntPtr.Zero; }
-        _target.Dispose();
-        _comp.Dispose();
-        _host.DestroyHandle();
     }
 
     private void ClearScene()
@@ -739,6 +752,8 @@ internal sealed class CompositionCoverflow : ISwitcherView
             Native.DwmSetWindowAttribute(Handle, Native.DWMWA_TRANSITIONS_FORCEDISABLED, ref off, 4);
         }
 
+        private WheelSteps _wheel;
+
         protected override void WndProc(ref Forms.Message m)
         {
             switch (m.Msg)
@@ -755,7 +770,7 @@ internal sealed class CompositionCoverflow : ISwitcherView
                     return;
                 case 0x2A3: _owner.OnMouseLeave(); return;                                 // WM_MOUSELEAVE
                 case 0x20A:                                                                // WM_MOUSEWHEEL
-                    _owner.Scrolled?.Invoke((short)((m.WParam.ToInt64() >> 16) & 0xFFFF) > 0 ? -1 : 1);
+                    if (_wheel.Turn((short)((m.WParam.ToInt64() >> 16) & 0xFFFF)) is not 0 and var turn) _owner.Scrolled?.Invoke(turn);
                     return;
             }
             base.WndProc(ref m);
