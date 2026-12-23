@@ -29,7 +29,8 @@ internal static partial class FileConverterTests
         job.Abandon();
         Check("a job taken off the queue leaves its file alone", job.State == ConversionState.Failed && Ls(d) == "a.png");
 
-        if (!office) { Skip("Excel to images", "run with --office"); return; }
+        if (!office) { Skip("Excel, Word and PowerPoint", "run with --office"); return; }
+        OfficeRun();
         if (Process.GetProcessesByName("EXCEL").Length > 0) { Skip("Excel to images", "Excel is open"); return; }
         d = Dir("excel");
         f = d + "\\book.xls";

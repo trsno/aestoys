@@ -9,7 +9,7 @@ namespace Aestoys.Tests;
 /// <summary>
 /// Runs every check and returns the number of failures. Nothing here touches the user's own data: settings,
 /// clipboard history and File Converter's presets live in a "work" folder next to this program.
-/// "--office" adds the checks that start (hidden) Excel.
+/// "--office" adds the checks that start (hidden) Excel, Word and PowerPoint.
 /// </summary>
 internal static class Program
 {

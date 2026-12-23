@@ -180,8 +180,8 @@ namespace FileConverter.ConversionJobs
 
             Diagnostics.Debug.Log("Quit PowerPoint application via interop.");
 
-            // There is only one PowerPoint process: it may be the user's own, or another job's.
-            if (this.application.Presentations.Count == 0)
+            // There is only one PowerPoint process: it may be the user's own (with only its start screen, say), or another job's.
+            if (this.application.Presentations.Count == 0 && this.application.Visible != NetOffice.OfficeApi.Enums.MsoTriState.msoTrue)
             {
                 this.application.Quit();
             }
