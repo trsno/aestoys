@@ -75,8 +75,8 @@ namespace FileConverter.Diagnostics
         public void Log(string log)
         {
             this.logMessages.Add(log);
-            this.logFileWriter.WriteLine(log);
-            this.logFileWriter.Flush();
+            this.logFileWriter?.WriteLine(log); // Null: a last thread logs while the application closes.
+            this.logFileWriter?.Flush();
 
             this.OnPropertyChanged(nameof(this.Content));
         }

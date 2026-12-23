@@ -11,7 +11,8 @@ namespace FileConverter.Services
 
         bool PostInstallationInitialization();
 
-        void SaveSettings();
+        /// <summary>False if they couldn't be written (the user has been told).</summary>
+        bool SaveSettings();
 
         void RevertSettings();
 

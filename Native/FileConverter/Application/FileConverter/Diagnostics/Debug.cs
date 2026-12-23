@@ -105,12 +105,15 @@ namespace FileConverter.Diagnostics
         {
             Debug.Log("Diagnostics manager released correctly.");
 
-            foreach (KeyValuePair<int, DiagnosticsData> kvp in Debug.diagnosticsDataById)
+            lock (Debug.diagnosticsDataById)
             {
-                kvp.Value.Release();
-            }
+                foreach (KeyValuePair<int, DiagnosticsData> kvp in Debug.diagnosticsDataById)
+                {
+                    kvp.Value.Release();
+                }
 
-            Debug.diagnosticsDataById.Clear();
+                Debug.diagnosticsDataById.Clear();
+            }
         }
 
         private static void LogInternal(bool error, string log, ConsoleColor color)

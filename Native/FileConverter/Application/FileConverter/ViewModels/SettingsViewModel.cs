@@ -507,7 +507,10 @@ namespace FileConverter.ViewModels
             
             // Save changes.
             ISettingsService settingsService = Ioc.Default.GetRequiredService<ISettingsService>();
-            settingsService.SaveSettings();
+            if (!settingsService.SaveSettings())
+            {
+                return; // Closing would throw the changes away.
+            }
 
             INavigationService navigationService = Ioc.Default.GetRequiredService<INavigationService>();
             navigationService.Close(Pages.Settings, false);

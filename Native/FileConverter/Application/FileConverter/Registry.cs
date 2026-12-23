@@ -125,6 +125,7 @@ namespace FileConverter
             {
                 string stringValue = (string)System.Convert.ChangeType(value, typeof(string));
                 registry.registryEntries[key] = stringValue;
+                registry.Save(); // Finalizers don't run when the application exits.
             }
             catch (Exception exception)
             {
@@ -134,7 +135,11 @@ namespace FileConverter
 
         public void Dispose()
         {
-            // SAVE
+            this.Save();
+        }
+
+        private void Save()
+        {
             string registryFilePath = Registry.GetUserRegistryFilePath;
 
             try

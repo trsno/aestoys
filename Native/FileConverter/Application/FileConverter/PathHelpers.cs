@@ -209,7 +209,14 @@ namespace FileConverter
             {
                 if (match.Groups["format"].Success)
                 {
-                    return DateTime.Now.ToString(match.Groups["format"].Value).Replace('/', '-').Replace(':', '\'');
+                    try
+                    {
+                        return DateTime.Now.ToString(match.Groups["format"].Value).Replace('/', '-').Replace(':', '\'');
+                    }
+                    catch (FormatException)
+                    {
+                        return match.Value; // Not a date format (yet): "(d:H)". The ':' makes the path invalid.
+                    }
                 }
 
                 return replacements.TryGetValue(match.Value, out string replacement) ? replacement : match.Value;

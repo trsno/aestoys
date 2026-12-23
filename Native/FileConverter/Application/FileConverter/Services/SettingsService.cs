@@ -111,9 +111,9 @@ namespace FileConverter.Services
             return this.Save(settings);
         }
 
-        public void SaveSettings()
+        public bool SaveSettings()
         {
-            this.Save(this.Settings);
+            return this.Save(this.Settings);
         }
 
         public void RevertSettings()

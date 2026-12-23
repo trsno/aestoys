@@ -79,7 +79,8 @@ namespace FileConverter
 
         public static void AskForShutdown()
         {
-            Application.Current.Dispatcher.BeginInvoke((Action)(() => Application.Current.Shutdown(Debug.FirstErrorCode)));
+            // Null when the window was closed already.
+            Application.Current?.Dispatcher.BeginInvoke((Action)(() => Application.Current?.Shutdown(Debug.FirstErrorCode)));
         }
 
         protected override void OnStartup(StartupEventArgs e)
@@ -520,6 +521,7 @@ namespace FileConverter
             if (settingsService.Settings == null)
             {
                 Debug.LogError(errorCode: 0x04, "Can't load File Converter settings. The application will now shutdown, if you want to fix the problem yourself please edit or delete the file: C:\\Users\\UserName\\AppData\\Local\\FileConverter\\Settings.user.xml.");
+                this.showSettings = false; // There are none to show.
                 Application.AskForShutdown();
                 return;
             }
