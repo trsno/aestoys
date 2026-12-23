@@ -111,7 +111,8 @@ namespace FileConverter.ConversionJobs
             {
                 this.state = value;
                 this.NotifyPropertyChanged();
-                Application.Current.Dispatcher.Invoke(() => this.cancelCommand?.NotifyCanExecuteChanged());
+                // Null once the application is closing, while a last job ends.
+                Application.Current?.Dispatcher.BeginInvoke(new Action(() => this.cancelCommand?.NotifyCanExecuteChanged()));
             }
         }
 
@@ -244,6 +245,42 @@ namespace FileConverter.ConversionJobs
             }
         }
 
+        private readonly System.Collections.Generic.List<string> temporaryFiles = new System.Collections.Generic.List<string>();
+
+        /// <summary>A path for a file between two steps: deleted when this job ends, however it ends.</summary>
+        protected string ReserveTemporaryPath(string path)
+        {
+            path = ReserveUniquePath(path);
+            this.temporaryFiles.Add(path);
+            return path;
+        }
+
+        /// <summary>A leftover temporary file is no reason to call a good conversion failed.</summary>
+        protected static void DeleteTemporaryFile(string path)
+        {
+            try
+            {
+                Debug.Log($"Delete intermediate file {path}.");
+                System.IO.File.Delete(path);
+            }
+            catch (Exception exception)
+            {
+                Debug.Log($"Can't delete the intermediate file: {exception.Message}");
+            }
+        }
+
+        /// <summary>A step that couldn't be prepared can't be started: this job fails with its message.</summary>
+        protected bool FailsWithStep(ConversionJob step)
+        {
+            if (step.State != ConversionState.Failed)
+            {
+                return false;
+            }
+
+            this.ConversionFailed(step.ErrorMessage);
+            return true;
+        }
+
         private static bool TryReservePath(string path)
         {
             lock (ReservedPaths)
@@ -360,7 +397,7 @@ namespace FileConverter.ConversionJobs
                 }
 
                 bool replaceInput = false;
-                if (path == this.InputFilePath)
+                if (string.Equals(path, this.InputFilePath, StringComparison.OrdinalIgnoreCase))
                 {
                     // If the input post conversion action is to move or delete the input file, change its name in order to keep the output name intact.
                     // The file is only renamed when this job starts: a job that never runs must not leave it renamed.
@@ -466,6 +503,17 @@ namespace FileConverter.ConversionJobs
                 }
             }
 
+            // The name was free when the batch was prepared, maybe long ago. Not ours: neither overwrite it nor delete it as a failed output.
+            string taken = this.isStepOfAnotherJob ? null : Array.Find(this.OutputFilePaths, System.IO.File.Exists);
+            if (taken != null)
+            {
+                Debug.Log($"The output file exists since this job was prepared: {taken}.");
+                this.StateFlags = ConversionFlags.None;
+                this.ConversionFailed($"{Properties.Resources.ErrorFailToGenerateUniqueOutputPath} ({System.IO.Path.GetFileName(taken)})");
+                this.RestoreInputName();
+                return;
+            }
+
             try
             {
                 this.Convert();
@@ -474,6 +522,8 @@ namespace FileConverter.ConversionJobs
             {
                 this.ConversionFailed(exception.Message);
             }
+
+            this.temporaryFiles.ForEach(DeleteTemporaryFile);
 
             this.StateFlags = ConversionFlags.None;
 

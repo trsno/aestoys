@@ -106,15 +106,57 @@ namespace FileConverter.ConversionJobs
             // Generate intermediate file path.
             string fileName = Path.GetFileName(this.OutputFilePath);
             string tempPath = Path.GetTempPath();
-            this.intermediateFilePath = ReserveUniquePath(tempPath + fileName + ".wav");
+            this.intermediateFilePath = this.ReserveTemporaryPath(tempPath + fileName + ".wav");
 
             // Sub conversion job (for compression).
             this.compressionConversionJob = ConversionJobFactory.Create(this.ConversionPreset, this.intermediateFilePath);
             this.compressionConversionJob.PrepareConversion(this.OutputFilePath);
+            if (this.FailsWithStep(this.compressionConversionJob))
+            {
+                return;
+            }
+
             this.compressionThread = Helpers.InstantiateThread("CDACompressionThread", this.CompressAsync);
         }
 
+        public override void Abandon()
+        {
+            try
+            {
+                base.Abandon();
+            }
+            finally
+            {
+                this.CloseDrive();
+            }
+        }
+
+        private void CloseDrive()
+        {
+            if (this.diskDrive != null && this.diskDrive.IsOpened)
+            {
+                this.diskDrive.Close();
+            }
+        }
+
         protected override void Convert()
+        {
+            try
+            {
+                if (!this.ExtractTrack())
+                {
+                    return;
+                }
+            }
+            finally
+            {
+                this.CloseDrive();
+            }
+
+            this.Compress();
+        }
+
+        private bool ExtractTrack()
         {
             if (this.ConversionPreset == null)
             {
@@ -128,52 +170,60 @@ namespace FileConverter.ConversionJobs
             if (!this.diskDrive.IsCDReady())
             {
                 this.ConversionFailed(Properties.Resources.ErrorCDDriveNotReady);
-                return;
+                return false;
             }
 
             if (!this.diskDrive.Refresh())
             {
                 Debug.Log("Can't refresh CD drive data.");
                 this.ConversionFailed(Properties.Resources.ErrorCDDriveNotReady);
-                return;
+                return false;
             }
 
             if (!this.diskDrive.LockCD())
             {
                 Debug.Log("Can\'t lock cd.");
                 this.ConversionFailed(Properties.Resources.ErrorCDDriveNotReady);
-                return;
+                return false;
             }
 
-            WaveFormat waveFormat = new WaveFormat(44100, 16, 2);
-
-            using (Stream waveStream = new FileStream(this.intermediateFilePath, FileMode.Create, FileAccess.Write))
-            using (this.waveWriter = new WaveWriter(waveStream, waveFormat, this.diskDrive.TrackSize(this.cdaTrackNumber)))
+            try
             {
-                this.diskDrive.ReadTrack(this.cdaTrackNumber, this.WriteWaveData, this.CdReadProgress);
+                WaveFormat waveFormat = new WaveFormat(44100, 16, 2);
+
+                using (Stream waveStream = new FileStream(this.intermediateFilePath, FileMode.Create, FileAccess.Write))
+                using (this.waveWriter = new WaveWriter(waveStream, waveFormat, this.diskDrive.TrackSize(this.cdaTrackNumber)))
+                {
+                    this.diskDrive.ReadTrack(this.cdaTrackNumber, this.WriteWaveData, this.CdReadProgress);
+                }
+            }
+            finally
+            {
+                this.waveWriter = null;
+                this.diskDrive.UnLockCD();
             }
 
-            this.waveWriter = null;
-
-            this.diskDrive.UnLockCD();
-
-            this.diskDrive.Close();
+            this.CloseDrive();
 
             this.StateFlags = ConversionFlags.None;
 
             if (this.CancelIsRequested || this.State == ConversionState.Failed)
             {
                 // Cancelled, or the CD was ejected: don't encode half a track.
-                File.Delete(this.intermediateFilePath);
-                return;
+                return false;
             }
 
             if (!File.Exists(this.intermediateFilePath))
             {
                 this.ConversionFailed(Properties.Resources.ErrorCDAExtractionFailed);
-                return;
+                return false;
             }
 
+            return true;
+        }
+
+        private void Compress()
+        {
             Debug.Log($"CDA extracted to {this.intermediateFilePath}.");
             Debug.Log(string.Empty);
             Debug.Log("Start compression.");
@@ -189,16 +239,12 @@ namespace FileConverter.ConversionJobs
                 Thread.Sleep(40);
             }
 
+            this.compressionThread.Join(5000); // ffmpeg lets go of the temporary file.
+
             if (this.compressionConversionJob.State == ConversionState.Failed)
             {
                 this.ConversionFailed(this.compressionConversionJob.ErrorMessage);
-                return;
             }
-
-            Debug.Log(string.Empty);
-            Debug.Log($"Delete intermediate file {this.intermediateFilePath}.");
-
-            File.Delete(this.intermediateFilePath);
         }
 
         private void WriteWaveData(object sender, DataReadEventArgs eventArgs)
@@ -226,7 +272,15 @@ namespace FileConverter.ConversionJobs
 
         private void CompressAsync()
         {
-            this.compressionConversionJob.StartConversion();
+            try
+            {
+                this.compressionConversionJob.StartConversion();
+            }
+            catch (Exception exception)
+            {
+                Debug.Log(exception.ToString());
+                this.compressionConversionJob.Abandon();
+            }
         }
     }
 }

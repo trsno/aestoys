@@ -78,6 +78,9 @@ namespace FileConverter.ConversionJobs
                 }
             }
 
+            System.Runtime.InteropServices.Marshal.ReleaseComObject((object)sheets);
+            this.ReleaseAfterCounting();
+
             // Chart sheets and empty or hidden sheets make this an estimate: the pdf has the real number of pages.
             return System.Math.Max(1, pagesCount);
         }
@@ -106,11 +109,12 @@ namespace FileConverter.ConversionJobs
                 // Generate intermediate file path.
                 string fileName = Path.GetFileNameWithoutExtension(this.InputFilePath);
                 string tempPath = Path.GetTempPath();
-                this.intermediateFilePath = ReserveUniquePath(tempPath + fileName + ".pdf");
+                this.intermediateFilePath = this.ReserveTemporaryPath(tempPath + fileName + ".pdf");
 
                 ConversionPreset intermediatePreset = new ConversionPreset("Pdf to image", this.ConversionPreset, "pdf");
                 this.pdf2ImageConversionJob = ConversionJobFactory.Create(intermediatePreset, this.intermediateFilePath);
                 this.pdf2ImageConversionJob.PrepareConversion(this.OutputFilePaths);
+                this.FailsWithStep(this.pdf2ImageConversionJob);
             }
         }
 
@@ -166,13 +170,6 @@ namespace FileConverter.ConversionJobs
 
                 this.TakeOutputFilesFrom(this.pdf2ImageConversionJob);
 
-                if (!string.IsNullOrEmpty(this.intermediateFilePath))
-                {
-                    Debug.Log($"Delete intermediate file {this.intermediateFilePath}.");
-
-                    File.Delete(this.intermediateFilePath);
-                }
-
                 updateProgress.Wait();
             }
         }
@@ -190,6 +187,9 @@ namespace FileConverter.ConversionJobs
             {
                 Visible = false
             };
+
+            // Suppress prompts nobody would see, as for Word.
+            this.application.DisplayAlerts = false;
         }
 
         protected override void ReleaseOfficeApplicationInstanceIfNeeded()
@@ -262,7 +262,7 @@ namespace FileConverter.ConversionJobs
             {
                 Debug.Log($"Load excel document '{this.InputFilePath}'.");
 
-                this.document = this.application.Workbooks.Open(this.InputFilePath, System.Reflection.Missing.Value, true);
+                this.document = this.application.Workbooks.Open(this.InputFilePath, 0 /* don't ask to update links to other files */, true);
             }
 
             return this.document != null;

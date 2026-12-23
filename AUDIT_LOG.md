@@ -11,7 +11,7 @@ Nothing here is published, installed or pushed.
 | App, Services, Interop, Pages, ShellExt | yes |
 | Alt+Tab, Desktops, Shell, Clipboard | yes |
 | Tools (windows, wallpapers, OCR, colours, Awake, eye rest, Explorer) | yes |
-| Native/FileConverter | |
+| Native/FileConverter | yes |
 | Native/ExplorerCompact, NilesoftShell patches | yes |
 | Resource sweep (every acquire and its release) | yes |
 
@@ -68,3 +68,22 @@ Nothing here is published, installed or pushed.
 | 47 | Features/Clipboard/ClipboardHistory.cs Describe | Leftover memory after the text's end was listed and pasted as text | bug | low | fixed (test) |
 | 48 | Features/Shell/LayeredWindow.cs Update | Two device contexts leaked if the bitmap couldn't be made | leak | low | fixed (build) |
 | 49 | Features/AltTab/AltTabController.cs Dispose | The Alt check timer wasn't stopped | leak | low | fixed (build) |
+| 50 | FileConverter ConversionJob.cs StartConversion | A file another File Converter made while a job waited was overwritten, or deleted when the job failed: lost if the source was set to be deleted | data loss | high | fixed (test) |
+| 51 | FileConverterExtension.cs RefreshPresetList | One preset saved without input formats removed File Converter from every right-click menu | bug | medium | fixed (build; the add-on isn't installed by the tests) |
+| 52 | FileConverter MainViewModel.cs, ConversionService.cs, Application.xaml.cs, ConversionJob_Office.cs | Closing the window left unprepared jobs running (deleting sources), crashed background threads, and could leave a hidden Office | bug | medium | fixed (test of the queue; the window itself not run) |
+| 53 | FileConverter ConversionJob_ExtractCDA.cs, _Gif.cs, _Ico.cs, Office jobs | A step that couldn't be prepared crashed the process (CD) or hid the reason | bug | medium | fixed (build) |
+| 54 | FileConverter ConversionJob_Word.cs, _Excel.cs | One hidden Word or Excel per file of a batch while pages were counted | memory | medium | fixed (Office tests for one file; a large batch wasn't measured) |
+| 55 | FileConverter ConversionJob_ImageMagick.cs | A name with %d, %o or %x was changed and the job failed | bug | medium | fixed (test) |
+| 56 | FileConverter SettingsViewModel.cs SaveSettings | A failed save closed the window and lost the changes | bug | medium | fixed (build) |
+| 57 | FileConverter (steps) | Temporary files stayed in %TEMP% after a failed or cancelled job; one that couldn't be deleted failed a good conversion | leak | low | fixed (test for icons) |
+| 58 | FileConverter ConversionJob_ExtractCDA.cs | CD left locked and its drive open after an error | leak | low | fixed (build; no CD drive) |
+| 59 | FileConverter ConversionJob_ImageMagick.cs | Icon or gif from a multi-page tiff used the last page; a pdf left a picture per page in %TEMP% | bug | low | fixed (test, tiff) |
+| 60 | FileConverter ConversionJob_ImageMagick.cs, _CombinePdf.cs | A picture cut short counted as converted and its source was deleted | data loss | low | fixed (test) |
+| 61 | FileConverter PathHelpers.cs | "(d:H)" in an output template crashed the settings window | bug | low | fixed (test) |
+| 62 | FileConverter ConversionJob.cs | Photo.JPG to jpg with delete or archive gave "Photo (2).jpg" | bug | low | fixed (test) |
+| 63 | FileConverter ConversionJob_Gif.cs | A failed gif left a loop running every 40 ms | leak | low | fixed (build) |
+| 64 | FileConverter Registry.cs | The import folder was never remembered | bug | low | fixed (test) |
+| 65 | FileConverter Application.xaml.cs | Damaged settings and "No" crashed "Configure presets" | bug | low | fixed (build) |
+| 66 | FileConverter Debug.cs, DiagnosticsData.cs | The log was closed at exit while other threads still wrote to it | bug | low | fixed (build) |
+| 67 | FileConverter ConversionJob_Excel.cs | Excel could wait on a prompt nobody sees (links to other files) | bug | medium | fixed (Office tests; no linked workbook tried) |
+| 68 | FileConverter ConversionJob_PowerPoint.cs | Two PowerPoint jobs at once might close each other's PowerPoint | bug | low | not fixed: suspected only, not reproduced |

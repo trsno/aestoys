@@ -76,6 +76,33 @@ namespace FileConverter.Services
             this.OnPropertyChanged(nameof(this.ConversionJobs));
         }
 
+        private volatile bool stopped;
+
+        public void Stop()
+        {
+            this.stopped = true;
+        }
+
+        /// <summary>After <see cref="Stop"/>, on the queue's thread: jobs that never ran close what they opened (Office).</summary>
+        private static void EndJob(ConversionJob job)
+        {
+            try
+            {
+                if (job.State == ConversionState.InProgress)
+                {
+                    job.Cancel();
+                }
+                else if (job.State == ConversionState.Unknown || job.State == ConversionState.Ready)
+                {
+                    job.Abandon();
+                }
+            }
+            catch (Exception exception)
+            {
+                Debug.Log(exception.ToString());
+            }
+        }
+
         public void ConvertFilesAsync()
         {
             Thread fileConvertionThread = Helpers.InstantiateThread("ConversionQueueThread", this.ConvertFiles);
@@ -86,7 +113,7 @@ namespace FileConverter.Services
         {
             // Prepare conversions.
             ConversionJob[] jobs = this.GetConversionJobsSnapshot();
-            for (int index = 0; index < jobs.Length; index++)
+            for (int index = 0; index < jobs.Length && !this.stopped; index++)
             {
                 jobs[index].PrepareConversion();
             }
@@ -96,6 +123,10 @@ namespace FileConverter.Services
             while (true)
             {
                 jobs = this.GetConversionJobsSnapshot();
+                if (this.stopped)
+                {
+                    Array.ForEach(jobs, EndJob);
+                }
 
                 // Compute conversion flags.
                 ConversionFlags conversionFlags = ConversionFlags.None;

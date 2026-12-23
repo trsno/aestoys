@@ -62,12 +62,34 @@ namespace FileConverter.ConversionJobs
             this.ReleaseOfficeApplicationInstanceIfNeeded();
         }
 
+        private static ConversionJob_Office keptOpen;
+
+        /// <summary>
+        /// Every job of a batch counts its pages before the first one runs. Only one keeps its document open until then:
+        /// otherwise there would be a hidden Word or Excel for each file.
+        /// </summary>
+        protected void ReleaseAfterCounting()
+        {
+            if (keptOpen == null || (keptOpen.State != ConversionState.Unknown && keptOpen.State != ConversionState.Ready))
+            {
+                keptOpen = this;
+                return;
+            }
+
+            this.ReleaseOfficeApplicationInstanceIfNeeded();
+        }
+
         public override void Abandon()
         {
-            base.Abandon();
-
-            // The document was opened to count its pages; nothing else would close this hidden Office.
-            this.ReleaseOfficeApplicationInstanceIfNeeded();
+            try
+            {
+                base.Abandon();
+            }
+            finally
+            {
+                // The document was opened to count its pages; nothing else would close this hidden Office.
+                this.ReleaseOfficeApplicationInstanceIfNeeded();
+            }
         }
 
         protected abstract void InitializeOfficeApplicationInstanceIfNecessary();

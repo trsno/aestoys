@@ -29,6 +29,69 @@ internal static partial class FileConverterTests
         job.Abandon();
         Check("a job taken off the queue leaves its file alone", job.State == ConversionState.Failed && Ls(d) == "a.png");
 
+        // Another File Converter made the file while this job was waiting.
+        d = Dir("taken");
+        Img(d + "\\a.png");
+        job = ConversionJobFactory.Create(Preset(OutputType.Jpg, InputPostConversionAction.Delete), d + "\\a.png");
+        job.PrepareConversion();
+        File.WriteAllText(d + "\\a.jpg", "someone else's");
+        job.StartConversion();
+        Check("a file made meanwhile is neither overwritten nor deleted", job.State == ConversionState.Failed && Ls(d) == "a.jpg, a.png" && File.ReadAllText(d + "\\a.jpg") == "someone else's", St([job]) + " " + Ls(d));
+
+        d = Dir("stopped");
+        Img(d + "\\a.png"); Img(d + "\\b.png");
+        var service = new FileConverter.Services.ConversionService(CommunityToolkit.Mvvm.DependencyInjection.Ioc.Default.GetService(typeof(FileConverter.Services.ISettingsService)) as FileConverter.Services.ISettingsService);
+        var waiting = new[] { "a", "b" }.Select(n => ConversionJobFactory.Create(Preset(OutputType.Jpg, InputPostConversionAction.Delete), $"{d}\\{n}.png")).ToList();
+        waiting.ForEach(service.RegisterConversionJob);
+        waiting[0].PrepareConversion();   // one ready, one not prepared yet
+        using (var ended = new ManualResetEventSlim())
+        {
+            service.ConversionJobsTerminated += (_, _) => ended.Set();
+            service.Stop();
+            service.ConvertFilesAsync();
+            Check("nothing is converted once the window is closed", ended.Wait(10000) && waiting.All(x => x.State == ConversionState.Failed) && Ls(d) == "a.png, b.png", St(waiting) + " " + Ls(d));
+        }
+
+        d = Dir("percent");
+        Img(d + "\\plain.png");
+        File.Move(d + "\\plain.png", d + "\\20%off 5%d.png");   // (ImageMagick would change the name here too)
+        j = Run(Preset(OutputType.Jpg), d + "\\20%off 5%d.png");
+        Check("a file name with % signs stays as it is", j[0].State == ConversionState.Done && Ls(d) == "20%off 5%d.jpg, 20%off 5%d.png", St(j) + " " + Ls(d));
+        j = Run(Preset(OutputType.Gif), d + "\\20%off 5%d.png");
+        Check("also for a gif", j[0].State == ConversionState.Done && File.Exists(d + "\\20%off 5%d.gif"), St(j) + " " + Ls(d));
+
+        d = Dir("pages");
+        using (var pages = new ImageMagick.MagickImageCollection())
+        {
+            pages.Add(new ImageMagick.MagickImage(ImageMagick.MagickColors.Red, 64, 64));
+            pages.Add(new ImageMagick.MagickImage(ImageMagick.MagickColors.Blue, 64, 64));
+            pages.Write(d + "\\first-page.tif");
+        }
+        j = Run(Preset(OutputType.Ico), d + "\\first-page.tif");
+        bool red = false;
+        if (File.Exists(d + "\\first-page.ico")) using (var icon = new ImageMagick.MagickImage(d + "\\first-page.ico")) { var c = icon.GetPixels().GetPixel(20, 20).ToColor(); red = c.R > 60000 && c.B < 5000; }
+        Check("an icon is made from a tiff's first page, no temporary file left", red && Directory.GetFiles(Path.GetTempPath(), "first-page.ico*").Length == 0, St(j) + " " + Ls(d));
+
+        d = Dir("cut");
+        using (var photo = new ImageMagick.MagickImage("plasma:", new ImageMagick.MagickReadSettings { Width = 400, Height = 400 })) photo.Write(d + "\\p.jpg");
+        bytes = File.ReadAllBytes(d + "\\p.jpg");
+        File.WriteAllBytes(d + "\\p.jpg", bytes[..(bytes.Length / 2)]);
+        j = Run(Preset(OutputType.Png, InputPostConversionAction.Delete), d + "\\p.jpg");
+        Check("a picture cut short converts, and its source stays", j[0].State == ConversionState.Done && Ls(d) == "p.jpg, p.png", St(j) + " " + Ls(d));
+
+        d = Dir("case");
+        Img(d + "\\Photo.JPG");
+        j = Run(Preset(OutputType.Jpg, InputPostConversionAction.Delete), d + "\\Photo.JPG");
+        Check("Photo.JPG to jpg keeps its name", j[0].State == ConversionState.Done && Ls(d) == "Photo.jpg", St(j) + " " + Ls(d));
+
+        string odd = null;
+        try { odd = FileConverter.PathHelpers.GenerateFilePathFromTemplate(d + "\\x.png", OutputType.Jpg, "(p)(f)(d:H)", 1, 1); } catch (FormatException) { }
+        Check("an unfinished date in the output template is no crash", odd != null && !FileConverter.PathHelpers.IsPathValid(odd), odd);
+
+        FileConverter.Registry.SetValue(FileConverter.Registry.Keys.ImportInitialFolder, d);
+        string remembered = Path.Combine(FileConverterExtension.PathHelpers.GetUserDataFolderPath, "Registry.xml");
+        Check("the import folder is remembered at once", File.Exists(remembered) && File.ReadAllText(remembered).Contains("case"));
+
         if (!office) { Skip("Excel, Word and PowerPoint", "run with --office"); return; }
         OfficeRun();
         if (Process.GetProcessesByName("EXCEL").Length > 0) { Skip("Excel to images", "Excel is open"); return; }

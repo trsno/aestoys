@@ -203,18 +203,7 @@ namespace FileConverter.ViewModels
             // Closing the window stops the conversions: otherwise the process keeps converting the whole queue with no
             // window left to show progress or cancel it.
             IConversionService conversionService = Ioc.Default.GetRequiredService<IConversionService>();
-            foreach (ConversionJob job in this.ConversionJobs.ToArray())
-            {
-                if (job.State == ConversionState.Ready)
-                {
-                    conversionService.RemoveConversionJob(job);
-                    AbandonJob(job);
-                }
-                else if (job.State == ConversionState.InProgress)
-                {
-                    job.Cancel();
-                }
-            }
+            conversionService.Stop();
 
             INavigationService navigationService = Ioc.Default.GetRequiredService<INavigationService>();
             navigationService.Close(Pages.Main, args != null);

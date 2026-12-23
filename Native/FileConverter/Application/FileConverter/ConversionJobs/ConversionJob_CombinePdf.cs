@@ -231,7 +231,7 @@ namespace FileConverter.ConversionJobs
             {
                 try
                 {
-                    switch (this.ConversionPreset.InputPostConversionAction)
+                    switch (this.InputPostConversionAction)
                     {
                         case InputPostConversionAction.MoveInArchiveFolder:
                             string archivePath = Path.Combine(Path.GetDirectoryName(path), this.ConversionPreset.ConversionArchiveFolderName);
@@ -262,7 +262,7 @@ namespace FileConverter.ConversionJobs
             return extension == "pdf" || Helpers.GetExtensionCategory(extension) == Helpers.InputCategoryNames.Image;
         }
 
-        private static void ConvertImageToPdf(string input, string output)
+        private void ConvertImageToPdf(string input, string output)
         {
             if (JpegExtensions.Contains(Path.GetExtension(input)) && TryWriteJpegPdf(input, output))
             {
@@ -272,15 +272,29 @@ namespace FileConverter.ConversionJobs
             bool isTiff = Path.GetExtension(input).StartsWith(".tif", StringComparison.OrdinalIgnoreCase);
             bool isJpeg = JpegExtensions.Contains(Path.GetExtension(input));
 
+            // A damaged picture still opens, partly grey: combine it, but don't delete or archive the sources.
+            void OnWarning(object sender, WarningEventArgs eventArgs)
+            {
+                Debug.Log($"ImageMagick: {eventArgs.Message}");
+                if (eventArgs.Exception is MagickCorruptImageWarningException)
+                {
+                    this.KeepInput = true;
+                }
+            }
+
             using (var images = new MagickImageCollection())
             {
+                images.Warning += OnWarning;
                 if (isTiff)
                 {
                     images.Read(input); // Every page of a multipage TIFF.
                 }
                 else
                 {
-                    images.Add(new MagickImage(input)); // First frame only.
+                    var image = new MagickImage(); // First frame only.
+                    images.Add(image);
+                    image.Warning += OnWarning;
+                    image.Read(input);
                 }
 
                 foreach (IMagickImage<ushort> image in images)

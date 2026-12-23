@@ -43,6 +43,7 @@ namespace FileConverter.ConversionJobs
             }
 
             int pagesCount = this.document.ComputeStatistics(Word.Enums.WdStatistic.wdStatisticPages);
+            this.ReleaseAfterCounting();
 
             return pagesCount;
         }
@@ -71,11 +72,12 @@ namespace FileConverter.ConversionJobs
                 // Generate intermediate file path.
                 string fileName = Path.GetFileNameWithoutExtension(this.InputFilePath);
                 string tempPath = Path.GetTempPath();
-                this.intermediateFilePath = ReserveUniquePath(tempPath + fileName + ".pdf");
+                this.intermediateFilePath = this.ReserveTemporaryPath(tempPath + fileName + ".pdf");
 
                 ConversionPreset intermediatePreset = new ConversionPreset("Pdf to image", this.ConversionPreset, "pdf");
                 this.pdf2ImageConversionJob = ConversionJobFactory.Create(intermediatePreset, this.intermediateFilePath);
                 this.pdf2ImageConversionJob.PrepareConversion(this.OutputFilePaths);
+                this.FailsWithStep(this.pdf2ImageConversionJob);
             }
         }
 
@@ -136,13 +138,6 @@ namespace FileConverter.ConversionJobs
                 }
 
                 this.TakeOutputFilesFrom(this.pdf2ImageConversionJob);
-
-                if (!string.IsNullOrEmpty(this.intermediateFilePath))
-                {
-                    Debug.Log($"Delete intermediate file {this.intermediateFilePath}.");
-
-                    File.Delete(this.intermediateFilePath);
-                }
 
                 updateProgress.Wait();
             }

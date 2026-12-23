@@ -20,5 +20,8 @@ namespace FileConverter.Services
         void RegisterConversionJob(ConversionJob conversionJob);
 
         void RemoveConversionJob(ConversionJob conversionJob);
+
+        /// <summary>The window was closed: cancels what runs, and starts nothing more.</summary>
+        void Stop();
     }
 }

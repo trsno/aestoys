@@ -19,8 +19,8 @@ namespace FileConverter.ConversionJobs
         {
             base.Cancel();
 
-            this.pngConversionJob.Cancel();
-            this.icoConversionJob.Cancel();
+            this.pngConversionJob?.Cancel();
+            this.icoConversionJob?.Cancel();
         }
 
         protected override void Initialize()
@@ -35,18 +35,24 @@ namespace FileConverter.ConversionJobs
             // Generate intermediate file path.
             string fileName = Path.GetFileName(this.OutputFilePath);
             string tempPath = Path.GetTempPath();
-            this.intermediateFilePath = ReserveUniquePath(tempPath + fileName + ".png");
+            this.intermediateFilePath = this.ReserveTemporaryPath(tempPath + fileName + ".png");
 
             // Convert input in png file to send it to ffmpeg for the ico conversion.
             ConversionPreset intermediatePreset = new ConversionPreset("To compatible image", OutputType.Png, this.ConversionPreset.InputTypes.ToArray());
             intermediatePreset.SetSettingsValue(ConversionPreset.ConversionSettingKeys.ImageClampSizePowerOf2, "True");
             intermediatePreset.SetSettingsValue(ConversionPreset.ConversionSettingKeys.ImageMaximumSize, "256");
             this.pngConversionJob = ConversionJobFactory.Create(intermediatePreset, this.InputFilePath);
+            ConversionJob_Gif.KeepFirstPage(this.pngConversionJob);
             this.pngConversionJob.PrepareConversion(this.intermediateFilePath);
+            if (this.FailsWithStep(this.pngConversionJob))
+            {
+                return;
+            }
 
             // Convert png file into ico.
             this.icoConversionJob = new ConversionJob_FFMPEG(this.ConversionPreset, this.intermediateFilePath);
             this.icoConversionJob.PrepareConversion(this.OutputFilePath);
+            this.FailsWithStep(this.icoConversionJob);
         }
 
         protected override void Convert()
@@ -66,6 +72,8 @@ namespace FileConverter.ConversionJobs
                 return;
             }
 
+            this.KeepInput |= this.pngConversionJob.KeepInput;
+
             Diagnostics.Debug.Log(string.Empty);
             Diagnostics.Debug.Log("Convert png intermediate image to ICO.");
             this.icoConversionJob.StartConversion();
@@ -75,10 +83,6 @@ namespace FileConverter.ConversionJobs
                 this.ConversionFailed(this.icoConversionJob.ErrorMessage);
                 return;
             }
-
-            Diagnostics.Debug.Log($"Delete intermediate file {this.intermediateFilePath}.");
-
-            File.Delete(this.intermediateFilePath);
         }
     }
 }

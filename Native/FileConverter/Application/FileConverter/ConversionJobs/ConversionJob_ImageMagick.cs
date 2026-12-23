@@ -64,6 +64,23 @@ namespace FileConverter.ConversionJobs
             MagickNET.SetGhostscriptDirectory(applicationDirectory);
         }
 
+        /// <summary>Set for a step that needs one picture: a tiff or pdf can have more pages.</summary>
+        internal bool OnlyFirstPage
+        {
+            get;
+            set;
+        }
+
+        /// <summary>A damaged picture still opens, partly grey: convert it, but don't delete or archive the source.</summary>
+        private void Image_Warning(object sender, WarningEventArgs eventArgs)
+        {
+            Debug.Log($"ImageMagick: {eventArgs.Message}");
+            if (eventArgs.Exception is MagickCorruptImageWarningException)
+            {
+                this.KeepInput = true;
+            }
+        }
+
         protected override int GetOutputFilesCount()
         {
             if (this.IsInputFileTiff)
@@ -154,8 +171,10 @@ namespace FileConverter.ConversionJobs
                         break;
                 }
 
-                using (MagickImage image = new MagickImage(this.InputFilePath, readSettings))
+                using (MagickImage image = new MagickImage())
                 {
+                    image.Warning += this.Image_Warning;
+                    image.Read(this.InputFilePath, readSettings);
                     Debug.Log($"Load image {this.InputFilePath} succeed.");
                     this.ConvertImage(image);
                 }
@@ -168,6 +187,7 @@ namespace FileConverter.ConversionJobs
 
             using (MagickImageCollection images = new MagickImageCollection())
             {
+                images.Warning += this.Image_Warning;
                 images.Read(this.InputFilePath);
                 Debug.Log($"Load TIFF {this.InputFilePath} succeed.");
                 this.pageCount = images.Count;
@@ -175,7 +195,7 @@ namespace FileConverter.ConversionJobs
 
                 foreach (MagickImage image in images)
                 {
-                    if (this.CancelIsRequested)
+                    if (this.CancelIsRequested || (this.OnlyFirstPage && this.CurrentOutputFilePathIndex > 0))
                     {
                         return;
                     }
@@ -341,6 +361,7 @@ namespace FileConverter.ConversionJobs
                 "-sDEVICE=png16m",
                 "-r" + Math.Round(dpi).ToString(System.Globalization.CultureInfo.InvariantCulture),
                 "-dTextAlphaBits=4", "-dGraphicsAlphaBits=4",
+                "-dLastPage=" + (this.OnlyFirstPage ? 1 : int.MaxValue).ToString(System.Globalization.CultureInfo.InvariantCulture),
                 "-sOutputFile=" + Path.Combine(outputFolder, "page%05d.png"),
                 pdfPath,
             };
@@ -535,7 +556,19 @@ namespace FileConverter.ConversionJobs
                     return;
             }
 
-            image.Write(this.OutputFilePath);
+            if (this.OutputFilePath.Contains('%'))
+            {
+                // ImageMagick reads %d, %o and %x in a file name as a page number.
+                using (FileStream stream = new FileStream(this.OutputFilePath, FileMode.Create, FileAccess.Write))
+                {
+                    image.Write(stream, Enum.Parse<MagickFormat>(this.ConversionPreset.OutputType.ToString(), true));
+                }
+            }
+            else
+            {
+                image.Write(this.OutputFilePath);
+            }
+
             image.Progress -= this.Image_Progress;
         }
 

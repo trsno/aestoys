@@ -728,9 +728,7 @@ namespace FileConverter.ConversionJobs
                     continue;
                 }
 
-                Diagnostics.Debug.Log($"Delete intermediate file {currentPass.FileToDelete}.");
-
-                File.Delete(currentPass.FileToDelete);
+                DeleteTemporaryFile(currentPass.FileToDelete);
             }
         }
 
