@@ -79,11 +79,11 @@ public static class FileConverterTool
     // release data carries each package's SHA-256.
     private const string FfmpegReleaseApi = "https://api.github.com/repos/GyanD/codexffmpeg/releases/latest";
     // Next to File Converter if aestoys may write there, else (Program Files) in the user's own data
-    // folder. File Converter looks in both, in this order (ConversionJob_FFMPEG.FfmpegPath).
+    // folder. File Converter takes the newer one (ConversionJob_FFMPEG.FfmpegPath).
     private static readonly Lazy<string> _ffmpegFolder = new(() =>
     {
         string own = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "aestoys", "fileconverter");
-        if (File.Exists(Path.Combine(Folder, "ffmpeg.exe")) || !Directory.Exists(Folder) || CanWrite(Folder)) return Folder;
+        if (!Directory.Exists(Folder) || CanWrite(Folder)) return Folder;
         Directory.CreateDirectory(own);
         return own;
     });

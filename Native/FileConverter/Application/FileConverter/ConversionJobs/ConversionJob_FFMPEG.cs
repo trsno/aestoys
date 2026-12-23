@@ -56,9 +56,9 @@ namespace FileConverter.ConversionJobs
             {
                 string applicationDirectory = System.AppContext.BaseDirectory;
                 string shipped = System.IO.Path.Combine(applicationDirectory, "ffmpeg.exe");
-                // aestoys downloads it here when it can't write to its own folder (Program Files).
+                // aestoys downloads newer ones here when it can't write to its own folder (Program Files).
                 string own = System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "aestoys", "fileconverter", "ffmpeg.exe");
-                return !System.IO.File.Exists(shipped) && System.IO.File.Exists(own) ? own : shipped;
+                return System.IO.File.Exists(own) && (!System.IO.File.Exists(shipped) || System.IO.File.GetLastWriteTimeUtc(own) > System.IO.File.GetLastWriteTimeUtc(shipped)) ? own : shipped;
             }
         }
 
