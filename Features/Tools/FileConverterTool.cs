@@ -78,8 +78,23 @@ public static class FileConverterTool
     // gyan.dev itself serves the app only a few KB/s, GitHub's CDN the same file at full speed, and the
     // release data carries each package's SHA-256.
     private const string FfmpegReleaseApi = "https://api.github.com/repos/GyanD/codexffmpeg/releases/latest";
-    public static string Ffmpeg => Path.Combine(Folder, "ffmpeg.exe");
-    private static string FfmpegVersionFile => Path.Combine(Folder, "ffmpeg.version");
+    // Next to File Converter if aestoys may write there, else (Program Files) in the user's own data
+    // folder. File Converter looks in both, in this order (ConversionJob_FFMPEG.FfmpegPath).
+    private static readonly Lazy<string> _ffmpegFolder = new(() =>
+    {
+        string own = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "aestoys", "fileconverter");
+        if (File.Exists(Path.Combine(Folder, "ffmpeg.exe")) || !Directory.Exists(Folder) || CanWrite(Folder)) return Folder;
+        Directory.CreateDirectory(own);
+        return own;
+    });
+    public static string Ffmpeg => Path.Combine(_ffmpegFolder.Value, "ffmpeg.exe");
+    private static string FfmpegVersionFile => Path.Combine(_ffmpegFolder.Value, "ffmpeg.version");
+
+    internal static bool CanWrite(string folder)
+    {
+        try { using (File.Create(Path.Combine(folder, Path.GetRandomFileName()), 1, FileOptions.DeleteOnClose)) return true; }
+        catch (Exception e) when (e is UnauthorizedAccessException or IOException) { return false; }
+    }
     private static int _ffmpegBusy;
 
     /// <summary>The installed ffmpeg version (as gyan.dev names it), or null when there is none.</summary>
@@ -87,6 +102,7 @@ public static class FileConverterTool
     {
         if (!File.Exists(Ffmpeg)) return null;
         try { if (File.Exists(FfmpegVersionFile)) return File.ReadAllText(FfmpegVersionFile).Trim(); } catch { }
+        if (Services.Elevation.IsElevated && Services.Elevation.FolderIsOpen(_ffmpegFolder.Value)) return "unknown";   // don't run it with administrator rights
         try
         {
             // A copy that came without a version file: ask it ("ffmpeg version 8.0.1-essentials_build-...").
@@ -103,7 +119,7 @@ public static class FileConverterTool
     public static bool FfmpegUpdating => _ffmpegBusy != 0;
 
     /// <summary>
-    /// Downloads the latest ffmpeg.exe into fileconverter\ when it's missing or older. The package is
+    /// Downloads the latest ffmpeg.exe when it's missing or older. The package is
     /// checked against the SHA-256 GitHub lists for it before anything is replaced. A running conversion keeps the
     /// old copy (renamed aside), the next one gets the new one. Returns a line for the user; with
     /// <paramref name="notify"/> off, showing it is up to the caller.
@@ -111,7 +127,7 @@ public static class FileConverterTool
     public static async System.Threading.Tasks.Task<string> UpdateFfmpegAsync(AppSettings settings, bool quiet, bool notify = true)
     {
         if (System.Threading.Interlocked.Exchange(ref _ffmpegBusy, 1) != 0) return "ffmpeg is already being downloaded.";
-        string tmpZip = Path.Combine(Folder, "ffmpeg.download.zip"), tmpExe = Ffmpeg + ".new";
+        string tmpZip = Path.Combine(_ffmpegFolder.Value, "ffmpeg.download.zip"), tmpExe = Ffmpeg + ".new";
         try
         {
             if (!Directory.Exists(Folder)) return "File Converter isn't in this copy of aestoys.";

@@ -2,7 +2,9 @@ using System;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
+using System.Linq;
 using System.Security;
+using System.Security.AccessControl;
 using System.Security.Principal;
 using System.Text;
 using Microsoft.Win32;
@@ -18,6 +20,38 @@ public static class Elevation
             using var id = WindowsIdentity.GetCurrent();
             return new WindowsPrincipal(id).IsInRole(WindowsBuiltInRole.Administrator);
         }
+    }
+
+    /// <summary>
+    /// Whether programs without administrator rights could replace aestoys.exe or a DLL next to it. Started
+    /// with administrator rights from such a folder, it would hand those rights to any of them.
+    /// </summary>
+    public static bool FolderIsOpen(string folder)
+    {
+        try
+        {
+            const FileSystemRights Take = FileSystemRights.ChangePermissions | FileSystemRights.TakeOwnership | FileSystemRights.Delete | FileSystemRights.DeleteSubdirectoriesAndFiles;
+            const FileSystemRights Write = Take | FileSystemRights.WriteData | FileSystemRights.AppendData;
+            var dir = new DirectoryInfo(folder);
+            if (Open(dir.GetAccessControl(), Write)) return true;
+            if (dir.EnumerateFiles().Any(f => Open(f.GetAccessControl(), Write))) return true;
+            for (var up = dir.Parent; up is not null; up = up.Parent)   // renaming a folder above replaces everything in it
+                if (Open(up.GetAccessControl(), Take)) return true;
+            return false;
+        }
+        catch (Exception e) { App.Log("folder permissions: " + e.Message); return true; }
+    }
+
+    private static bool Open(FileSystemSecurity acl, FileSystemRights rights)
+    {
+        // Administrators, SYSTEM, TrustedInstaller; the owner may always change the permissions.
+        static bool Trusted(IdentityReference? sid) => sid?.Value is "S-1-5-32-544" or "S-1-5-18" or "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464";
+        if (!Trusted(acl.GetOwner(typeof(SecurityIdentifier)))) return true;
+        const int GenericWrite = 0x40000000, GenericAll = 0x10000000;
+        return acl.GetAccessRules(true, true, typeof(SecurityIdentifier)).Cast<FileSystemAccessRule>().Any(r =>
+            r.AccessControlType == AccessControlType.Allow && !Trusted(r.IdentityReference)
+            && (r.PropagationFlags & PropagationFlags.InheritOnly) == 0   // (CREATOR OWNER: for what is made in it later)
+            && ((r.FileSystemRights & rights) != 0 || ((int)r.FileSystemRights & (GenericWrite | GenericAll)) != 0));
     }
 
     /// <summary>Starts a new elevated copy of aestoys. Returns false if the UAC prompt was declined.</summary>
@@ -65,6 +99,16 @@ public static class Startup
         if (hadTask && !DeleteTask()) return false;
         SetRunKey(enabled);
         return true;
+    }
+
+    /// <summary>aestoys was moved: the startup entry still names a file that's gone. (Another copy that
+    /// exists, such as the installed one when this is a test build, keeps its entry.)</summary>
+    public static void FixMovedPath()
+    {
+        using var key = Registry.CurrentUser.OpenSubKey(RunKey);
+        if (key?.GetValue(Name) is not string now || now.Split('"') is not ["", var exe, ..] || File.Exists(exe)) return;
+        SetRunKey(true);
+        App.Log($"startup entry: {exe} -> {Environment.ProcessPath}");
     }
 
     private static void SetRunKey(bool on)

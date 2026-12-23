@@ -82,6 +82,12 @@ public partial class GeneralPage : Page
         if (_loading) return;
         var s = App.Settings;
         bool want = AdminToggle.IsChecked == true;
+        if (want && Elevation.FolderIsOpen(System.AppContext.BaseDirectory))
+        {
+            Set(false, AdminToggle, false);
+            Status($"Not turned on: any program can change the files in {System.AppContext.BaseDirectory.TrimEnd('\\')}, and would get administrator rights through aestoys. Move aestoys to a folder in Program Files first.", InfoBarSeverity.Warning);
+            return;
+        }
 
         // Switch the startup entry between the Run key (normal) and a scheduled task (elevated).
         if (s.StartWithWindows && !Startup.Apply(true, want, hadTask: s.RunAsAdmin))

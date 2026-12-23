@@ -33,14 +33,11 @@ internal static class VirtualDesktops
             name == Dll && DllPath is not null && NativeLibrary.TryLoad(DllPath, out var h) ? h : IntPtr.Zero);
     }
 
-    /// <summary>Loads the DLL (next to aestoys.exe, else C:\Warez\VirtualDesktopAccessor) and the COM helper.</summary>
+    /// <summary>Loads the DLL (next to aestoys.exe, nowhere else: it runs with aestoys' rights) and the COM helper.</summary>
     public static void Init()
     {
-        foreach (var dir in new[] { AppContext.BaseDirectory, @"C:\Warez\VirtualDesktopAccessor" })
-        {
-            var p = Path.Combine(dir, Dll + ".dll");
-            if (File.Exists(p)) { DllPath = p; break; }
-        }
+        var p = Path.Combine(AppContext.BaseDirectory, Dll + ".dll");
+        if (File.Exists(p)) DllPath = p;
         if (DllPath is not null)
         {
             try { DllLoaded = GetDesktopCount() > 0; }

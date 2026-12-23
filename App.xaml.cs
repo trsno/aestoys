@@ -204,9 +204,11 @@ public partial class App : Application
         }
 
         // "Run as administrator": hand over to an elevated copy. If UAC is declined, keep running normally.
+        if (Settings.StartWithWindows && !Settings.RunAsAdmin) Services.Startup.FixMovedPath();
         if (Settings.RunAsAdmin && !Elevation.IsElevated && !e.Args.Contains("--no-elevate", StringComparer.OrdinalIgnoreCase))
         {
-            if (RestartElevated(e.Args.Contains("--tray", StringComparer.OrdinalIgnoreCase))) return;
+            if (Elevation.FolderIsOpen(AppContext.BaseDirectory)) Log("not started as administrator: other programs can change the files in " + AppContext.BaseDirectory);
+            else if (RestartElevated(e.Args.Contains("--tray", StringComparer.OrdinalIgnoreCase))) return;
         }
 
         try

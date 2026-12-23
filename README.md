@@ -51,7 +51,7 @@ File Explorer's right-click menu through [Nilesoft Shell](https://github.com/mou
 
 ### General
 - **Run on startup**: uses the HKCU Run key, or a scheduled task with highest privileges when administrator mode is on.
-- **Run as administrator**: lets the switcher work while an elevated app has focus, and lets it preview elevated windows.
+- **Run as administrator**: lets the switcher work while an elevated app has focus, and lets it preview elevated windows. Only when aestoys is in a folder that other programs can't change, such as one in Program Files: anywhere else, any program could replace aestoys and get administrator rights through it.
 
 Settings are stored in `%AppData%\aestoys\settings.json`.
 
@@ -71,7 +71,7 @@ dotnet build Native\FileConverter\Application\FileConverter\FileConverter.csproj
 dotnet run --project tests\aestoys.Tests
 ```
 
-A console program without a test framework; its exit code is the number of failed checks. It uses its own settings, clipboard and preset folders (`AESTOYS_DATA` and `FILECONVERTER_DATA`), never yours. The File Converter checks need an `ffmpeg.exe`: the one in `C:\Warez\aestoys\fileconverter` is used, or set `AESTOYS_FFMPEG`; without one they are skipped. Add `-- --office` to also convert a workbook with a hidden Excel.
+A console program without a test framework; its exit code is the number of failed checks. It uses its own settings, clipboard and preset folders (`AESTOYS_DATA` and `FILECONVERTER_DATA`), never yours. The File Converter checks need an `ffmpeg.exe`: the one in `C:\Warez\aestoys\fileconverter` is used, or set `AESTOYS_FFMPEG`; without one they are skipped. Add `-- --office` to also convert a workbook, a document and a presentation with a hidden Excel, Word and PowerPoint (each skipped while it's open).
 
 ### Publish
 
