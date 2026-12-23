@@ -141,12 +141,13 @@ internal sealed class ClipboardStore : IDisposable
     /// </summary>
     public long Add(string text, IReadOnlyList<ClipFormat> formats, int maxEntries)
     {
+        var stored = formats.Select(Pack).ToList();   // before the lock: slow for a screenshot, and the list waits for the lock
         lock (_lock)
         {
             using var tx = _db.BeginTransaction();
             double top = TopOrder() + 1;
             long now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
-            long? same = FindSame(text, formats);
+            long? same = FindSame(text, formats, stored);
             long id;
             if (same is long existing)
             {
@@ -172,13 +173,13 @@ internal sealed class ClipboardStore : IDisposable
                 m.Parameters.AddWithValue("$crc", Crc(formats));
                 m.Parameters.AddWithValue("$o", top);
                 id = Convert.ToInt64(m.ExecuteScalar());
-                foreach (var f in formats)
+                for (int i = 0; i < formats.Count; i++)
                 {
                     using var d = _db.CreateCommand();
                     d.CommandText = "INSERT INTO Data(lParentID, strClipBoardFormat, ooData) VALUES($p, $f, $b)";
                     d.Parameters.AddWithValue("$p", id);
-                    d.Parameters.AddWithValue("$f", f.Name);
-                    d.Parameters.Add("$b", SqliteType.Blob).Value = Pack(f);
+                    d.Parameters.AddWithValue("$f", formats[i].Name);
+                    d.Parameters.Add("$b", SqliteType.Blob).Value = stored[i];
                     d.ExecuteNonQuery();
                 }
                 Trim(maxEntries);
@@ -195,11 +196,11 @@ internal sealed class ClipboardStore : IDisposable
         return Convert.ToDouble(c.ExecuteScalar());
     }
 
-    private long? FindSame(string text, IReadOnlyList<ClipFormat> formats)
+    private long? FindSame(string text, IReadOnlyList<ClipFormat> formats, IReadOnlyList<byte[]> packed)
     {
         if (formats.Count == 0) return null;
         var first = formats[0];
-        byte[] stored = Pack(first);   // compare with what Add stored (packing is deterministic)
+        byte[] stored = packed[0];   // compare with what Add stored (packing is deterministic)
         using var c = _db.CreateCommand();
         c.CommandText = """
             SELECT m.lID FROM Main m JOIN Data d ON d.lParentID = m.lID AND d.strClipBoardFormat = $f

@@ -100,8 +100,27 @@ internal sealed class ClipboardHistory : IDisposable
     private bool OnMessage(int msg)
     {
         if (msg != WM_CLIPBOARDUPDATE) return false;
-        try { Capture(); } catch (Exception e) { App.Log("clipboard: " + e.Message); }
+        _captureTries = 0;
+        TryCapture();
         return true;
+    }
+
+    private void TryCapture()
+    {
+        _captureAgain?.Stop();
+        try { Capture(); } catch (Exception e) { App.Log("clipboard: " + e.Message); }
+    }
+
+    private System.Windows.Threading.DispatcherTimer? _captureAgain;
+    private int _captureTries;
+
+    /// <summary>Another app holds the clipboard: try again a little later, or the copy would be missing from the history.</summary>
+    private void CaptureLater()
+    {
+        if (++_captureTries > 4) { App.Log("clipboard: a copy wasn't saved, another app kept the clipboard"); return; }
+        _captureAgain ??= new(TimeSpan.FromMilliseconds(250), System.Windows.Threading.DispatcherPriority.Background, (_, _) => TryCapture(), System.Windows.Threading.Dispatcher.CurrentDispatcher);
+        _captureAgain.Stop();
+        _captureAgain.Start();
     }
 
     // ------------------------------------------------------------------ recording
@@ -110,7 +129,7 @@ internal sealed class ClipboardHistory : IDisposable
     {
         if (!S.Enabled) return;
         if (GetClipboardSequenceNumber() == _ownSequence) return;
-        if (!Open()) return;
+        if (!Open()) { CaptureLater(); return; }
         List<ClipFormat> formats;
         try
         {
@@ -189,13 +208,16 @@ internal sealed class ClipboardHistory : IDisposable
     internal static string Describe(IReadOnlyList<ClipFormat> formats)
     {
         if (formats.FirstOrDefault(f => f.Name == "CF_UNICODETEXT") is { } u)
-            return Encoding.Unicode.GetString(u.Data).TrimEnd('\0');
+            return UntilNull(Encoding.Unicode.GetString(u.Data));
         if (formats.FirstOrDefault(f => f.Name == "CF_HDROP") is { } d)
             return string.Join(Environment.NewLine, Files(d.Data));
         if (formats.FirstOrDefault(f => f.Name == "CF_TEXT") is { } t)
-            return Ansi.GetString(t.Data).TrimEnd('\0');
+            return UntilNull(Ansi.GetString(t.Data));
         return formats.Count > 0 ? formats[0].Name : "";
     }
+
+    /// <summary>Clipboard text ends at the first null; what follows is whatever was in the app's memory.</summary>
+    private static string UntilNull(string s) => s.IndexOf('\0') is >= 0 and var end ? s[..end] : s;
 
     private static bool HasText(IReadOnlyList<ClipFormat> formats) => formats.Any(f => f.Name is "CF_UNICODETEXT" or "CF_TEXT" or "CF_HDROP");
 
@@ -306,6 +328,7 @@ internal sealed class ClipboardHistory : IDisposable
     public void Dispose()
     {
         if (_listening) RemoveClipboardFormatListener(_window.Handle);
+        _captureAgain?.Stop();
         _quick?.CloseForGood();
         _window.Dispose();
         try { _saving.Wait(2000); } catch { }   // a copy made just before exiting

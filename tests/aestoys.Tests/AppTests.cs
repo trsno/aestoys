@@ -55,6 +55,7 @@ internal static class ClipboardTests
             var found = store.List("needle", 10);
             Check("long clips: whole text searched, start listed, all kept", found.Count == 1 && found[0].Text.Length == 20001 && store.Formats(bigId)[0].Data.Length == (big.Length + 1) * 2);
         }
+        Check("clip text ends at the first null", ClipboardHistory.Describe(Text("shown\0left over")) == "shown");
         Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
         File.Delete(db);
         Check("the database can be replaced after ClearAllPools", !File.Exists(db));
@@ -89,6 +90,10 @@ internal static class ToolTests
         held.Press(65);
         tick += 5000;   // released on the lock screen, pressed again later
         Check("a hotkey works again after a release nobody saw", !held.IsRepeat(65) && !held.Release(65));
+
+        var wheel = new Aestoys.Features.AltTab.WheelSteps();
+        int touchpad = Enumerable.Range(0, 8).Sum(_ => wheel.Turn(-30)), notches = wheel.Turn(120) + wheel.Turn(-120) + wheel.Turn(-120);
+        Check("a touchpad scrolls the switcher at the pace of a wheel", touchpad == 2 && notches == 1, $"{touchpad}, {notches}");
 
         const int Down = 0x201, Up = 0x202;   // WM_LBUTTONDOWN, WM_LBUTTONUP
         var buttons = new Aestoys.Interop.MouseHook.HeldButtons();

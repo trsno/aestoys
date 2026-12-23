@@ -35,6 +35,7 @@ internal sealed class ClipItem : INotifyPropertyChanged
         NumberVisibility = numbered ? Visibility.Visible : Visibility.Collapsed;
         Number = numbered && index < 10 ? ((index + 1) % 10).ToString() : "";
         Text = row.IsImage && !row.IsFiles && (row.Text is "CF_DIB" or "PNG" or "") ? "Image" : Preview(row.Text, Math.Clamp(lines, 1, 10));
+        Row = row with { Text = "" };   // the list is kept while hidden: not the whole texts with it
     }
 
     /// <summary>The first <paramref name="lines"/> non-empty lines (each cut at 300 characters), with "  …" if there is more.</summary>
@@ -149,7 +150,9 @@ internal sealed class QuickPasteWindow : FluentWindow
     private IntPtr _target;
     private int _loadVersion;
     private bool _loading;             // the list on screen is from before
-    private bool? _pasteWhenLoaded;    // Enter came first: paste the top clip then (true: as plain text)
+    private (int Index, bool Plain)? _pasteWhenLoaded;    // the key came first: paste that clip then (-1: the selected one)
+    private string? _loadedText;       // what the list on screen was searched with
+    private bool Ready => !_loading && !_searchDelay.IsEnabled;
 
     public QuickPasteWindow(ClipboardHistory history, AppSettings settings)
     {
@@ -177,7 +180,7 @@ internal sealed class QuickPasteWindow : FluentWindow
         _list.BorderThickness = new Thickness(0);
         _list.Background = Brushes.Transparent;
         _list.Margin = new Thickness(6, 0, 6, 6);   // the shortcut footer is gone: keep a little room below the list
-        _list.MouseDoubleClick += (_, e) => { if (Selected is { } c) PasteItem(c, Keyboard.Modifiers.HasFlag(ModifierKeys.Shift)); };
+        _list.MouseDoubleClick += (_, e) => { if (e.OriginalSource is DependencyObject o && ItemsControl.ContainerFromElement(_list, o) is not null && Selected is { } c) PasteItem(c, Keyboard.Modifiers.HasFlag(ModifierKeys.Shift)); };
         _list.ContextMenu = BuildMenu();
 
         // Mini drag bar: a grip above the search box that moves the window.
@@ -197,7 +200,7 @@ internal sealed class QuickPasteWindow : FluentWindow
         Content = root;
 
         _searchDelay = new DispatcherTimer(TimeSpan.FromMilliseconds(120), DispatcherPriority.Input, (_, _) => { _searchDelay!.Stop(); Load(); }, Dispatcher);
-        _search.TextChanged += (_, _) => { _searchDelay.Stop(); _searchDelay.Start(); };
+        _search.TextChanged += (_, _) => { _pasteWhenLoaded = null; _searchDelay.Stop(); _searchDelay.Start(); };
         PreviewKeyDown += OnKey;
         Deactivated += (_, _) => Hide();
         Closing += (_, e) => { if (!_reallyClose) { e.Cancel = true; Hide(); } };   // kept around for instant reopening
@@ -323,8 +326,12 @@ internal sealed class QuickPasteWindow : FluentWindow
     public void Open(IntPtr target)
     {
         _list.AlternationCount = _settings.Tools.Clipboard.AlternateRows ? 2 : 0;
-        _target = target;
+        // Opened again while open: the list itself is in front, keep the window it was opened from.
+        if (!IsVisible || target != new WindowInteropHelper(this).Handle) _target = target;
         _search.Text = "";
+        _searchDelay.Stop();   // loaded here, not once more by the changed text
+        _pasteWhenLoaded = null;
+        _loadedText = null;
         Load();
         if (!IsLoaded) { Show(); Hide(); }   // create the handle so it can be placed in pixels
         ApplyLook();   // before Show so it never flashes opaque; again after, in case Show reset it
@@ -363,14 +370,13 @@ internal sealed class QuickPasteWindow : FluentWindow
 
     public void ReloadIfVisible()
     {
-        if (IsVisible) Load();
+        if (IsVisible) Load(keepSelection: true);
     }
 
-    private async void Load()
+    private async void Load(bool keepSelection = false)
     {
         int version = ++_loadVersion;
         _loading = true;
-        _pasteWhenLoaded = null;
         string q = _search.Text;
         var store = _history.Store;
         int limit = Math.Max(100, _settings.Tools.Clipboard.MaxEntries + 200);
@@ -378,12 +384,18 @@ internal sealed class QuickPasteWindow : FluentWindow
         bool numbered = _settings.Tools.Clipboard.QuickPasteNumbers;
         List<ClipItem> items;   // built off the UI thread too: that's where the text is cut down
         try { items = await Task.Run(() => store.List(q, limit).Select((r, i) => new ClipItem(r, i, store, lines, numbered)).ToList()); }
-        catch (Exception e) { App.Log("clipboard list: " + e.Message); if (version == _loadVersion) _loading = false; return; }
+        catch (Exception e) { App.Log("clipboard list: " + e.Message); if (version == _loadVersion) { _loading = false; _pasteWhenLoaded = null; } return; }
         if (version != _loadVersion) return;
         _loading = false;
+        // A clip came in while choosing: stay on the chosen one. (The top one stays the top one: just copied, then Win+V, Enter.)
+        int select = 0;
+        if (keepSelection && q == _loadedText && _list.SelectedIndex > 0 && Selected is { } chosen) select = Math.Max(0, items.FindIndex(x => x.Id == chosen.Id));
+        _loadedText = q;
         _list.ItemsSource = items;
-        if (_list.Items.Count > 0) { _list.SelectedIndex = 0; _list.ScrollIntoView(_list.Items[0]); }
-        if (_pasteWhenLoaded is { } plain && IsVisible && Selected is { } first) PasteItem(first, plain);
+        if (items.Count > 0) { _list.SelectedIndex = select; _list.ScrollIntoView(items[select]); }
+        if (_pasteWhenLoaded is not { } paste || _searchDelay.IsEnabled) return;
+        _pasteWhenLoaded = null;
+        if (IsVisible && (paste.Index < 0 ? Selected : items.ElementAtOrDefault(paste.Index)) is { } wanted) PasteItem(wanted, paste.Plain);
     }
 
     /// <summary>At the text cursor of the target app; otherwise at the mouse. Kept on the monitor.</summary>
@@ -443,7 +455,7 @@ internal sealed class QuickPasteWindow : FluentWindow
             case Key.Escape:
                 Hide(); e.Handled = true; return;
             case Key.Enter:
-                if (_loading) _pasteWhenLoaded = mods.HasFlag(ModifierKeys.Shift);
+                if (!Ready) _pasteWhenLoaded = (-1, mods.HasFlag(ModifierKeys.Shift));
                 else if (Selected is { } c) PasteItem(c, mods.HasFlag(ModifierKeys.Shift));
                 e.Handled = true; return;
             case Key.Down: Move(1); e.Handled = true; return;
@@ -451,14 +463,15 @@ internal sealed class QuickPasteWindow : FluentWindow
             case Key.PageDown: Move(10); e.Handled = true; return;
             case Key.PageUp: Move(-10); e.Handled = true; return;
             case Key.Delete when string.IsNullOrEmpty(_search.Text):
-                if (Selected is { } d) Remove(d);
+                if (Ready && Selected is { } d) Remove(d);
                 e.Handled = true; return;
         }
         if (_settings.Tools.Clipboard.QuickPasteNumbers && mods == ModifierKeys.Control && e.Key is >= Key.D0 and <= Key.D9 or >= Key.NumPad0 and <= Key.NumPad9)
         {
             int n = e.Key >= Key.NumPad0 ? e.Key - Key.NumPad0 : e.Key - Key.D0;
             int index = n == 0 ? 9 : n - 1;
-            if (index < _list.Items.Count) PasteItem((ClipItem)_list.Items[index], false);
+            if (!Ready) _pasteWhenLoaded = (index, false);
+            else if (index < _list.Items.Count) PasteItem((ClipItem)_list.Items[index], false);
             e.Handled = true;
         }
     }
@@ -478,6 +491,7 @@ internal sealed class QuickPasteWindow : FluentWindow
         var items = ((List<ClipItem>)_list.ItemsSource).Where(x => x.Id != c.Id).ToList();
         _list.ItemsSource = items;
         if (items.Count > 0) _list.SelectedIndex = Math.Min(i, items.Count - 1);
+        if (_loading) Load(keepSelection: true);   // that one may still have the deleted clip
     }
 
     private void PasteItem(ClipItem c, bool plain)
