@@ -28,7 +28,7 @@ internal sealed class DesktopController : IDisposable
 
     private readonly AppSettings _settings;
     private readonly Dispatcher _dispatcher;
-    private readonly HashSet<int> _swallowed = new(); // hook thread only
+    private readonly Services.HeldKeys _swallowed = new(); // hook thread only
     private readonly HashSet<IntPtr> _bordered = new();
     private readonly ExplorerWatcher _watcher = new();
     private volatile bool _busy;
@@ -116,14 +116,14 @@ internal sealed class DesktopController : IDisposable
     private bool OnKey(int vk, bool isDown, bool altDown, bool injected)
     {
         if (injected) return false;
-        if (!isDown) return _swallowed.Remove(vk); // swallow the release of a key we took
+        if (!isDown) return _swallowed.Release(vk); // swallow the release of a key we took
 
         bool win = IsDown(Native.VK_LWIN) || IsDown(Native.VK_RWIN);
         bool ctrl = IsDown(Native.VK_CONTROL);
         bool shift = IsDown(Native.VK_SHIFT);
         var d = _settings.Desktops;
 
-        if (_swallowed.Contains(vk)) return true; // auto-repeat of a key we already acted on
+        if (_swallowed.IsRepeat(vk)) return true; // auto-repeat of a key we already acted on
 
         if (ctrl && win && !altDown && vk is Native.VK_LEFT or Native.VK_RIGHT)
         {
@@ -162,7 +162,7 @@ internal sealed class DesktopController : IDisposable
     /// <summary>Swallows the key and taps an unassigned key so a lone Win/Alt release doesn't open Start or a menu bar.</summary>
     private void Take(int vk)
     {
-        _swallowed.Add(vk);
+        _swallowed.Press(vk);
         Native.SendKeys((Native.VK_DUMMY, false), (Native.VK_DUMMY, true));
     }
 

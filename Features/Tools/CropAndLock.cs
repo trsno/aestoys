@@ -76,11 +76,15 @@ internal sealed class CropAndLock : IDisposable
     private bool OnMouse(int msg, Native.POINT pt, int wheel, bool injected)
     {
         if (injected) return false;
-        // Cancel (right) ends selecting before its release arrives: swallow that release too.
-        if (_held.TakeRelease(msg)) return true;
-        if (!_selecting) return false;
+        // Cancel (right, or Esc while dragging) ends selecting before its release arrives: swallow that release too.
         var p = new Point(pt.X, pt.Y);
-        if (msg is MouseHook.WM_RBUTTONDOWN or MouseHook.WM_MBUTTONDOWN) _held.Press(msg);
+        if (_held.TakeRelease(msg))
+        {
+            if (msg == MouseHook.WM_LBUTTONUP) _ui.BeginInvoke(() => { _end = Clamp(p); Finish(); });   // (does nothing after Esc)
+            return true;
+        }
+        if (!_selecting) return false;
+        if (msg is MouseHook.WM_LBUTTONDOWN or MouseHook.WM_RBUTTONDOWN or MouseHook.WM_MBUTTONDOWN) _held.Press(msg);
         switch (msg)
         {
             case MouseHook.WM_LBUTTONDOWN:
@@ -89,9 +93,8 @@ internal sealed class CropAndLock : IDisposable
             case MouseHook.WM_MOUSEMOVE:
                 if (_dragging) _ui.BeginInvoke(() => { _end = Clamp(p); QueueRedraw(); });
                 return false;
-            case MouseHook.WM_LBUTTONUP:
-                _ui.BeginInvoke(() => { _end = Clamp(p); Finish(); });
-                return true;
+            case MouseHook.WM_LBUTTONUP:   // pressed before selecting began
+                return false;
             case MouseHook.WM_RBUTTONDOWN:
                 _ui.BeginInvoke(Cancel);
                 return true;

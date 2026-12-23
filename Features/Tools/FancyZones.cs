@@ -457,6 +457,8 @@ internal sealed class FancyZones : IDisposable
         Place(hwnd, target);
         Place(hwnd, target);   // again: crossing to a monitor with another DPI resizes the window once
 
+        if (_snapped.Count >= 50)   // forget closed windows
+            foreach (var h in _snapped.Keys.Where(h => !Native.IsWindow(h)).ToList()) _snapped.Remove(h);
         _snapped[hwnd] = (mon.Key, valid);
         if (remember) Remember(hwnd, mon, valid);
     }

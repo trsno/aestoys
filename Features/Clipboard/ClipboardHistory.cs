@@ -248,6 +248,12 @@ internal sealed class ClipboardHistory : IDisposable
         // not Ctrl+Shift+V, which means something else in many apps.
         Task.Delay(60).ContinueWith(_ =>
         {
+            // Not into some other window, if the target didn't come back to the front (the clip is on the clipboard).
+            for (int i = 0; target != IntPtr.Zero && !InFront(target); i++)
+            {
+                if (i == 10) { App.Log("clipboard: not pasted, the window to paste into isn't in front"); return; }
+                Thread.Sleep(30);
+            }
             var keys = new List<(ushort, bool)>();
             foreach (ushort vk in new ushort[] { 0xA0, 0xA1, 0xA4, 0xA5, Native.VK_LWIN, Native.VK_RWIN })   // L/R Shift, L/R Alt, Win
                 if ((Native.GetAsyncKeyState(vk) & 0x8000) != 0) keys.Add((vk, true));
@@ -256,6 +262,16 @@ internal sealed class ClipboardHistory : IDisposable
             keys.AddRange(new (ushort, bool)[] { (Native.VK_CONTROL, false), (0x56, false), (0x56, true), (Native.VK_CONTROL, true) });
             Native.SendKeys(keys.ToArray());
         });
+    }
+
+    /// <summary>Whether the window, or another of its app's (a dialog of it), has the focus.</summary>
+    private static bool InFront(IntPtr target)
+    {
+        IntPtr fg = Native.GetForegroundWindow();
+        if (fg == target) return true;
+        if (fg == IntPtr.Zero || Native.GetWindowThreadProcessId(target, out uint app) == 0) return false;
+        Native.GetWindowThreadProcessId(fg, out uint front);
+        return front == app;
     }
 
     private bool SetClipboard(IReadOnlyList<ClipFormat> formats)

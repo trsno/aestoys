@@ -148,6 +148,8 @@ internal sealed class QuickPasteWindow : FluentWindow
     private readonly DispatcherTimer _searchDelay;
     private IntPtr _target;
     private int _loadVersion;
+    private bool _loading;             // the list on screen is from before
+    private bool? _pasteWhenLoaded;    // Enter came first: paste the top clip then (true: as plain text)
 
     public QuickPasteWindow(ClipboardHistory history, AppSettings settings)
     {
@@ -367,6 +369,8 @@ internal sealed class QuickPasteWindow : FluentWindow
     private async void Load()
     {
         int version = ++_loadVersion;
+        _loading = true;
+        _pasteWhenLoaded = null;
         string q = _search.Text;
         var store = _history.Store;
         int limit = Math.Max(100, _settings.Tools.Clipboard.MaxEntries + 200);
@@ -374,10 +378,12 @@ internal sealed class QuickPasteWindow : FluentWindow
         bool numbered = _settings.Tools.Clipboard.QuickPasteNumbers;
         List<ClipItem> items;   // built off the UI thread too: that's where the text is cut down
         try { items = await Task.Run(() => store.List(q, limit).Select((r, i) => new ClipItem(r, i, store, lines, numbered)).ToList()); }
-        catch (Exception e) { App.Log("clipboard list: " + e.Message); return; }
+        catch (Exception e) { App.Log("clipboard list: " + e.Message); if (version == _loadVersion) _loading = false; return; }
         if (version != _loadVersion) return;
+        _loading = false;
         _list.ItemsSource = items;
         if (_list.Items.Count > 0) { _list.SelectedIndex = 0; _list.ScrollIntoView(_list.Items[0]); }
+        if (_pasteWhenLoaded is { } plain && IsVisible && Selected is { } first) PasteItem(first, plain);
     }
 
     /// <summary>At the text cursor of the target app; otherwise at the mouse. Kept on the monitor.</summary>
@@ -437,7 +443,8 @@ internal sealed class QuickPasteWindow : FluentWindow
             case Key.Escape:
                 Hide(); e.Handled = true; return;
             case Key.Enter:
-                if (Selected is { } c) PasteItem(c, mods.HasFlag(ModifierKeys.Shift));
+                if (_loading) _pasteWhenLoaded = mods.HasFlag(ModifierKeys.Shift);
+                else if (Selected is { } c) PasteItem(c, mods.HasFlag(ModifierKeys.Shift));
                 e.Handled = true; return;
             case Key.Down: Move(1); e.Handled = true; return;
             case Key.Up: Move(-1); e.Handled = true; return;

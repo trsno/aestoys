@@ -16,7 +16,7 @@ internal sealed class HotkeyRouter
 
     private readonly Dispatcher _dispatcher;
     private volatile Entry[] _entries = Array.Empty<Entry>();
-    private readonly HashSet<int> _held = new(); // hook thread only
+    private readonly HeldKeys _held = new(); // hook thread only
 
     public HotkeyRouter(KeyboardHook hook, Dispatcher dispatcher)
     {
@@ -34,8 +34,8 @@ internal sealed class HotkeyRouter
     private bool OnKey(int vk, bool isDown, bool altDown, bool injected)
     {
         if (injected) return false;
-        if (!isDown) return _held.Remove(vk);
-        if (_held.Contains(vk)) return true;            // auto-repeat of a hotkey we took
+        if (!isDown) return _held.Release(vk);
+        if (_held.IsRepeat(vk)) return true;            // auto-repeat of a hotkey we took
         if (Hotkey.IsModifierKey(vk)) return false;
 
         var pressed = new Hotkey(IsDown(Native.VK_LWIN) || IsDown(Native.VK_RWIN), IsDown(Native.VK_CONTROL),
@@ -48,7 +48,7 @@ internal sealed class HotkeyRouter
             bool enabled;
             try { enabled = e.Enabled(); } catch { enabled = false; }
             if (!enabled) continue;
-            _held.Add(vk);
+            _held.Press(vk);
             if (pressed.Win || pressed.Alt) Native.SendKeys((Native.VK_DUMMY, false), (Native.VK_DUMMY, true));
             _dispatcher.BeginInvoke(() =>
             {

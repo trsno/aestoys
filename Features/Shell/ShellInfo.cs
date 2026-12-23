@@ -60,7 +60,7 @@ internal static class Toast
         try { Native.GetDpiForMonitor(Native.MonitorFromPoint(pt, Native.MONITOR_DEFAULTTONEAREST), 0, out dpi, out _); } catch { }
         float s = dpi / 96f;
 
-        using var font = new Font("Segoe UI", 9.5f * s, FontStyle.Regular, GraphicsUnit.Pixel);
+        using var font = new Font("Segoe UI", 12f * s, FontStyle.Regular, GraphicsUnit.Pixel)   /* as Windows' tooltips */;
         var size = System.Windows.Forms.TextRenderer.MeasureText(text, font);
         int pad = (int)(10 * s), w = size.Width + pad * 2, h = size.Height + (int)(12 * s);
         using var bmp = new Bitmap(w, h, System.Drawing.Imaging.PixelFormat.Format32bppPArgb);

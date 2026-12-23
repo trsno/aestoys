@@ -216,8 +216,11 @@ public abstract class ToolsPage : Page
         Tool(SymbolRegular.WeatherMoon24, "Awake", "Keeps the PC from sleeping; choose how long from the tray icon's Keep awake menu",
             () => T.Awake.Enabled, v => T.Awake.Enabled = v, body =>
             {
-                body.Children.Add(Choice("Mode", new[] { "Off (use the power plan)", "Indefinitely" }, () => T.Awake.Mode == AwakeMode.Indefinite ? 1 : 0,
-                    v => { if (v == 1) App.Awake?.SetIndefinite(); else App.Awake?.SetOff(); }));
+                // "For a set time" is there only while a time is running, so that Off can be chosen then.
+                bool timed = T.Awake.Mode is AwakeMode.Timed or AwakeMode.Until;
+                string[] modes = ["Off (use the power plan)", "Indefinitely", .. timed ? new[] { "For a set time (from the tray menu)" } : []];
+                body.Children.Add(Choice("Mode", modes, () => T.Awake.Mode switch { AwakeMode.Indefinite => 1, AwakeMode.Timed or AwakeMode.Until when timed => 2, _ => 0 },
+                    v => { if (v == 1) App.Awake?.SetIndefinite(); else if (v == 0) App.Awake?.SetOff(); }));
                 body.Children.Add(Switch("Keep the screen on", () => T.Awake.KeepDisplayOn, v => T.Awake.KeepDisplayOn = v));
             });
     }

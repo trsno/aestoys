@@ -226,10 +226,11 @@ internal static class NilesoftShell
         sb.AppendLine("// put your own rules in shell.nss.");
         var all = Catalog.SelectMany(g => g.Items).ToList();
         var rotate = Visibility(s, all.First(i => i.Key == RotateKey));
-        if (rotate != MenuVisibility.Hidden)
+        string? exe = ScriptPath(Environment.ProcessPath ?? "aestoys.exe");
+        if (exe is null && rotate != MenuVisibility.Hidden) App.Log("nilesoft: no Rotate menu, its script can't hold the path of aestoys.exe");
+        if (rotate != MenuVisibility.Hidden && exe is not null)
         {
             // aestoys.exe --rotate does the work (Features/Tools/Rotate.cs); angles are clockwise.
-            string exe = Environment.ProcessPath ?? "aestoys.exe";
             string vis = rotate == MenuVisibility.ShiftOnly ? " vis=key.shift()" : "";
             string find = string.Join("|", Rotate.ImageExtensions.Append(".pdf"));
             sb.AppendLine().AppendLine("// Rotate images and PDFs in place");
@@ -300,6 +301,19 @@ internal static class NilesoftShell
     }
 
     /// <summary>Text for a single-quoted Shell string: no quote of that kind, no line breaks.</summary>
+    /// <summary>A path as it can stand between single quotes in a script, where ' ends the text and @ starts
+    /// an expression: the short (8.3) path if it has one of those, or null if there is none.</summary>
+    internal static string? ScriptPath(string path)
+    {
+        static bool Fits(string p) => p.IndexOfAny(['\'', '@']) < 0;
+        if (Fits(path)) return path;
+        var sb = new StringBuilder(1024);
+        uint n = GetShortPathName(path, sb, (uint)sb.Capacity);
+        return n > 0 && n < sb.Capacity && Fits(sb.ToString()) ? sb.ToString() : null;
+    }
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] private static extern uint GetShortPathName(string path, StringBuilder result, uint size);
+
     private static string Clean(string? t) => (t ?? "").Replace("'", "").Replace("\r", "").Replace("\n", "").Trim();
 
     private static bool IsIcon(string? hex) => (hex ?? "").Trim() is { Length: 4 } h && h.All(Uri.IsHexDigit);
@@ -349,8 +363,8 @@ internal static class NilesoftShell
     private static bool ImportScriptRules(ContextMenuSettings s)
     {
         if (s.ScriptRulesImported || !File.Exists(ConfigPath)) return false;
-        s.ScriptRulesImported = true;
         string text = File.ReadAllText(ConfigPath);
+        s.ScriptRulesImported = true;   // only once it could be read, or the rules would never come over
         string nl = text.Contains("\r\n") ? "\r\n" : "\n";
         var lines = text.Split('\n').Select(l => l.TrimEnd('\r')).ToList();
         var taken = new bool[lines.Count];

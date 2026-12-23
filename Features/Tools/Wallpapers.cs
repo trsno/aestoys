@@ -265,7 +265,7 @@ public static class Wallpapers
     }
 
     /// <summary>What one desktop's image is made of.</summary>
-    private sealed record Plan(string DesktopId, int Number, Rectangle Canvas, List<(Rectangle Area, WallpaperRule? Rule)> Areas, Color Background, string File);
+    internal sealed record Plan(string DesktopId, int Number, Rectangle Canvas, List<(Rectangle Area, WallpaperRule? Rule)> Areas, Color Background, string File);
 
     /// <summary>aestoys' copies of the pictures in use.</summary>
     public static readonly string Pictures = Path.Combine(Folder, "pictures");
@@ -362,9 +362,13 @@ public static class Wallpapers
         if (missing.Count > 0)
         {
             var sw = System.Diagnostics.Stopwatch.StartNew();
-            try { await Task.Run(() => { foreach (var p in missing) Compose(p); }); }
+            var failed = new HashSet<string>();
+            try { await Task.Run(() => { foreach (var p in missing) if (!Compose(p)) failed.Add(p.File); }); }
             catch (Exception ex) { App.Log("wallpapers: " + ex.Message); return; }
             _drawInfo = $" in {sw.ElapsedMilliseconds} ms";
+            // A picture couldn't be read (busy, offline or damaged): as with a missing one, those desktops
+            // keep what they show, and it's tried again next time.
+            missingPictures += plans.RemoveAll(p => failed.Contains(p.File));
         }
         else _drawInfo = "";
         if (gen != _generation) return;   // settings changed meanwhile: the newer run takes over
@@ -393,7 +397,7 @@ public static class Wallpapers
         // call switches Windows to picture mode (for every desktop).
         // In picture mode Windows redraws for the per-desktop call itself (the watch covers the rest).
         if (BackgroundType() != 0) ShowCurrent(desktops, force: true);
-        if (missingPictures > 0 && changed) App.Log($"wallpapers: {missingPictures} desktop(s) kept as they are: a picture is missing");
+        if (missingPictures > 0 && changed) App.Log($"wallpapers: {missingPictures} desktop(s) kept as they are: a picture is missing or can't be read");
         CleanPictures(s);
         if (changed || missing.Count > 0) App.Log($"wallpapers: {plans.Count} desktop(s) up to date, {missing.Count} image(s) drawn{_drawInfo}");
         CleanUp();
@@ -439,8 +443,9 @@ public static class Wallpapers
     // ------------------------------------------------------------------ drawing
 
     /// <summary>Draws one desktop's image: each monitor's picture in its own rectangle. Pictures are
-    /// read one at a time and released straight away, so memory is the canvas plus one picture.</summary>
-    private static void Compose(Plan p)
+    /// read one at a time and released straight away, so memory is the canvas plus one picture.
+    /// False, and nothing saved, if a picture couldn't be read.</summary>
+    internal static bool Compose(Plan p)
     {
         Directory.CreateDirectory(Folder);
         using var canvas = new Bitmap(p.Canvas.Width, p.Canvas.Height, PixelFormat.Format24bppRgb);
@@ -461,7 +466,7 @@ public static class Wallpapers
                     foreach (var (area, rule) in group)
                         Draw(g, img.Image, area with { X = area.X - p.Canvas.X, Y = area.Y - p.Canvas.Y }, rule!.Fit);
                 }
-                catch (Exception ex) { App.Log($"wallpapers: {group.Key}: {ex.Message}"); }
+                catch (Exception ex) { App.Log($"wallpapers: {group.Key}: {ex.Message}"); return false; }
             }
         }
         // Written aside and renamed, so Windows never reads a half-written file.
@@ -473,6 +478,7 @@ public static class Wallpapers
             canvas.Save(tmp, jpeg, ep);
         }
         File.Move(tmp, p.File, true);
+        return true;
     }
 
     private static void Draw(Graphics g, Image img, Rectangle r, WallpaperFit fit)

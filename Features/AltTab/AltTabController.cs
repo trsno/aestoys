@@ -63,6 +63,7 @@ internal sealed class AltTabController : IDisposable
         _dispatcher = dispatcher;
         _showDelay = new DispatcherTimer(TimeSpan.FromMilliseconds(120), DispatcherPriority.Normal, (_, _) => ShowOverlay(), dispatcher) { IsEnabled = false };
         _release = new DispatcherTimer(ReleaseAfter, DispatcherPriority.Background, (_, _) => ReleaseCoverflow(), dispatcher) { IsEnabled = false };
+        _altCheck = new DispatcherTimer(TimeSpan.FromMilliseconds(250), DispatcherPriority.Normal, (_, _) => CheckAlt(), dispatcher) { IsEnabled = false };
         _hook = hook;
         hook.Add(OnKey);
 
@@ -74,6 +75,21 @@ internal sealed class AltTabController : IDisposable
             else new System.Windows.Interop.WindowInteropHelper((System.Windows.Window)(_grid ??= Wire(new SwitcherWindow()))).EnsureHandle();
             Services.MemProfile.Mark("switcher window pre-built");
         });
+    }
+
+    private readonly DispatcherTimer _altCheck;
+    private int _altUp;
+
+    /// <summary>Alt let go where the hook can't see it (the lock screen, an administrator prompt): closes the
+    /// switcher, which would otherwise stay and take the arrow keys. Twice, as a normal release is on its way.</summary>
+    private void CheckAlt()
+    {
+        if (!_active) { _altCheck.Stop(); return; }
+        _altUp = IsDown(Native.VK_MENU) ? 0 : _altUp + 1;
+        if (_altUp < 2) return;
+        _altCheck.Stop();
+        _active = false;
+        Cancel();
     }
 
     private static bool IsDown(int vk) => (Native.GetAsyncKeyState(vk) & 0x8000) != 0;
@@ -94,7 +110,7 @@ internal sealed class AltTabController : IDisposable
                     // Tap an unassigned key while Alt is held so the window that had focus
                     // doesn't open its menu bar when Alt is released.
                     Native.SendKeys((Native.VK_DUMMY, false), (Native.VK_DUMMY, true));
-                    _dispatcher.BeginInvoke(() => Begin(shift));
+                    _dispatcher.BeginInvoke(() => { Begin(shift); _altUp = 0; _altCheck.Start(); });
                 }
                 else
                 {

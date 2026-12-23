@@ -80,6 +80,36 @@ internal static class ToolTests
         var pids = CompactExplorer.AttachedPids("pid 10: already attached\r\npid 11: connection 1: 0x00000000\npid 11: 2 connection(s)\npid 12: 0 connection(s)\npid 13: access denied\n");
         Check("the injector's output says which processes worked", pids.SetEquals([10u, 11u]), string.Join(",", pids));
 
+        long tick = 0;
+        var held = new HeldKeys { Now = () => tick };
+        held.Press(65);
+        tick += 1000; bool repeat = held.IsRepeat(65);
+        tick += 40; repeat &= held.IsRepeat(65);
+        Check("a held hotkey's repeats and release are swallowed", repeat && held.Release(65) && !held.Release(65));
+        held.Press(65);
+        tick += 5000;   // released on the lock screen, pressed again later
+        Check("a hotkey works again after a release nobody saw", !held.IsRepeat(65) && !held.Release(65));
+
+        string quote = Directory.CreateDirectory(Path.Combine(Dir("nss"), "O'Brien @home")).FullName;
+        string? safe = NilesoftShell.ScriptPath(quote);
+        Check("a path with ' or @ can't break the menu script", NilesoftShell.ScriptPath(@"C:\a b\x.exe") == @"C:\a b\x.exe" && (safe is null || (safe.IndexOfAny(['\'', '@']) < 0 && Directory.Exists(safe))), safe ?? "no short name");
+
+        string pic = Path.Combine(Dir("wallpaper"), "p.png"), broken = Path.Combine(Dir("wallpaper-bad"), "b.png");
+        using (var img = new MagickImage(MagickColors.Blue, 20, 20)) img.Write(pic);
+        File.WriteAllText(broken, "not a picture");
+        bool Draw(string image, string file) => Wallpapers.Compose(new("d", 0, new(0, 0, 40, 20), [(new(0, 0, 40, 20), new WallpaperRule { Image = image })], System.Drawing.Color.Black, file));
+        string ok = pic + ".jpg", no = broken + ".jpg";
+        Check("a wallpaper is only kept when its picture could be read", Draw(pic, ok) && File.Exists(ok) && !Draw(broken, no) && !File.Exists(no));
+
+        string ini = Path.Combine(Dir("eyerest"), "e.ini");
+        File.WriteAllLines(ini, ["ShowMessage=1", "ReminderIntervalMinutes=20", "ReminderIntervalMinutes=25"]);
+        var imported = new AppSettings();
+        EyeRest.ImportEyeRest(imported, ini);
+        Check("a setting listed twice in an old file doesn't stop the import", imported.Tools.EyeRest.IntervalMinutes == 25);
+
+        Check("folders any program can change are told apart", Elevation.FolderIsOpen(Dir("open")) && !Elevation.FolderIsOpen(Path.GetDirectoryName(typeof(object).Assembly.Location)!) && !Elevation.FolderIsOpen(Environment.SystemDirectory));
+        Check("folders aestoys can write to are told apart", FileConverterTool.CanWrite(Dir("open")) && Directory.GetFileSystemEntries(Dir("open")).Length == 0 && !FileConverterTool.CanWrite(Environment.SystemDirectory));
+
         string pdf = Path.Combine(Dir("rotate"), "a (1).pdf");
         using (var page = new MagickImage(MagickColors.Green, 200, 100)) page.Write(pdf);
         Rotate.RotatePdf(pdf, 90);

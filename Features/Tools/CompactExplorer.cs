@@ -278,7 +278,7 @@ internal sealed class CompactExplorer : IDisposable
         @"Microsoft\Windows\Recent\AutomaticDestinations\f01b4d95cf55d32a.automaticDestinations-ms");
     private FileSystemWatcher? _pinWatcher;
     private System.Threading.Timer? _pinDebounce;
-    private string _pins = "";
+    private volatile string? _pins;   // null until read
 
     private void WatchPins(bool on)
     {
@@ -291,7 +291,8 @@ internal sealed class CompactExplorer : IDisposable
         }
         try
         {
-            _pins = PinnedFolders();
+            _pins = null;
+            System.Threading.Tasks.Task.Run(() => _pins = PinnedFolders());   // the shell can take seconds
             _pinDebounce = new System.Threading.Timer(_ => CheckPins());
             _pinWatcher = new FileSystemWatcher(Path.GetDirectoryName(PinsFile)!, Path.GetFileName(PinsFile))
             {
@@ -310,9 +311,11 @@ internal sealed class CompactExplorer : IDisposable
     {
         try
         {
-            string now = PinnedFolders();
-            if (now == _pins) return; // only a recent-items update
+            string? now = PinnedFolders();
+            if (now is null) return;
+            string? before = _pins;
             _pins = now;
+            if (before is null || now == before) return; // only a recent-items update
             IntPtr desktop = IntPtr.Zero;
             if (SHGetKnownFolderIDList(new Guid("B4BFCC3A-DB2C-424C-B029-7FE99A87C641"), 0, IntPtr.Zero, out desktop) == 0)
             {
@@ -323,10 +326,10 @@ internal sealed class CompactExplorer : IDisposable
         catch (Exception e) { App.Log("compact explorer: Quick access refresh: " + e.Message); }
     }
 
-    /// <summary>The pinned Quick access folders, in order (read through the shell on an STA thread).</summary>
-    private static string PinnedFolders()
+    /// <summary>The pinned Quick access folders, in order (read through the shell on an STA thread); null if the shell didn't answer.</summary>
+    private static string? PinnedFolders()
     {
-        string result = "";
+        string? result = null;
         var t = new System.Threading.Thread(() =>
         {
             try
@@ -342,9 +345,9 @@ internal sealed class CompactExplorer : IDisposable
             catch { }
         });
         t.SetApartmentState(System.Threading.ApartmentState.STA);
+        t.IsBackground = true;
         t.Start();
-        t.Join(5000);
-        return result;
+        return t.Join(5000) ? result : null;
     }
 
     [System.Runtime.InteropServices.DllImport("shell32.dll")]

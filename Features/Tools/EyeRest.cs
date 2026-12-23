@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Windows.Threading;
@@ -71,12 +72,13 @@ internal sealed class EyeRest : IDisposable
     }
 
     /// <summary>Copies EyeRest's interval and on/off choices from its EyeRest.ini.</summary>
-    public static string ImportEyeRest(AppSettings settings)
+    public static string ImportEyeRest(AppSettings settings, string? ini = null)
     {
-        string ini = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "EyeRest", "EyeRest.ini");
+        ini ??= Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "EyeRest", "EyeRest.ini");
         if (!File.Exists(ini)) return "EyeRest settings not found";
-        var values = File.ReadAllLines(ini).Select(l => l.Split('=', 2)).Where(p => p.Length == 2)
-            .ToDictionary(p => p[0].Trim(), p => p[1].Trim(), StringComparer.OrdinalIgnoreCase);
+        var values = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var p in File.ReadAllLines(ini).Select(l => l.Split('=', 2)).Where(p => p.Length == 2))
+            values[p[0].Trim()] = p[1].Trim();   // a key may be there twice
         var s = settings.Tools.EyeRest;
         if (values.TryGetValue("ReminderIntervalMinutes", out var m) && int.TryParse(m, out int minutes) && minutes > 0) s.IntervalMinutes = minutes;
         if (values.TryGetValue("ShowMessage", out var show)) s.ShowMessage = show != "0";

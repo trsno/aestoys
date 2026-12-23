@@ -187,7 +187,7 @@ internal static class Native
         {
             inputs[i].type = INPUT_KEYBOARD;
             inputs[i].U.ki.wVk = keys[i].vk;
-            bool extended = keys[i].vk is VK_LEFT or VK_UP or VK_RIGHT or VK_DOWN or VK_LWIN or VK_RWIN;
+            bool extended = keys[i].vk is VK_LEFT or VK_UP or VK_RIGHT or VK_DOWN or VK_LWIN or VK_RWIN or VK_RMENU or 0xA3 /* right Ctrl */;
             inputs[i].U.ki.dwFlags = (keys[i].up ? KEYEVENTF_KEYUP : 0) | (extended ? 0x0001u : 0);
             inputs[i].U.ki.dwExtraInfo = OwnInputTag;
         }
