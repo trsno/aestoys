@@ -212,7 +212,8 @@ namespace FileConverterExtension
             {
                 foreach (PresetReference presetReference in presets)
                 {
-                    if (!presetReference.InputTypes.Contains(extension))
+                    // (Null for a preset saved without any input format.)
+                    if (presetReference.InputTypes == null || !presetReference.InputTypes.Contains(extension))
                     {
                         continue;
                     }
