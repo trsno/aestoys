@@ -122,6 +122,8 @@ internal static class LocksmithScanner
     {
         int len = 1 << 20;
         IntPtr buf = IntPtr.Zero;
+        // Open while the list is taken, so that it's in there: its type number is that of every file.
+        using var probe = Probe();
         try
         {
             while (true)
@@ -136,7 +138,7 @@ internal static class LocksmithScanner
 
             long count = Marshal.ReadIntPtr(buf).ToInt64();
             IntPtr first = buf + 2 * IntPtr.Size;
-            int fileType = FileTypeIndex(first, count);
+            int fileType = probe is null ? -1 : FileTypeIndex(first, count, probe.SafeFileHandle.DangerousGetHandle());
             int me = Environment.ProcessId;
             var processes = new Dictionary<int, IntPtr>();
             using var namer = new NameQuery();
@@ -170,22 +172,22 @@ internal static class LocksmithScanner
     }
 
     /// <summary>The object type number Windows uses for File handles, found from a handle of our own.</summary>
-    private static int FileTypeIndex(IntPtr first, long count)
+    private static int FileTypeIndex(IntPtr first, long count, IntPtr mine)
     {
-        try
+        int me = Environment.ProcessId;
+        for (long i = 0; i < count; i++)
         {
-            using var fs = new FileStream(Environment.ProcessPath!, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-            IntPtr mine = fs.SafeFileHandle.DangerousGetHandle();
-            int me = Environment.ProcessId;
-            for (long i = 0; i < count; i++)
-            {
-                IntPtr e = first + (int)(i * EntrySize);
-                if ((int)Marshal.ReadIntPtr(e, 8).ToInt64() == me && Marshal.ReadIntPtr(e, 16) == mine)
-                    return (ushort)Marshal.ReadInt16(e, 30);
-            }
+            IntPtr e = first + (int)(i * EntrySize);
+            if ((int)Marshal.ReadIntPtr(e, 8).ToInt64() == me && Marshal.ReadIntPtr(e, 16) == mine)
+                return (ushort)Marshal.ReadInt16(e, 30);
         }
-        catch { }
         return -1;
+    }
+
+    private static FileStream? Probe()
+    {
+        try { return new FileStream(Environment.ProcessPath!, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete); }
+        catch { return null; }
     }
 
     /// <summary>
@@ -214,7 +216,9 @@ internal static class LocksmithScanner
             w.Request.Set();
             if (!w.Done.WaitOne(200))
             {
-                _worker = null;   // stalled: abandon it (it closes the handle if it ever wakes up)
+                _worker = null;   // stalled: abandon it (if it ever wakes up, it closes the handle and ends)
+                w.Quit = true;
+                w.Request.Set();
                 return null;
             }
             return w.Result;

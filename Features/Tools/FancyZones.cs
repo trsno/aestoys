@@ -306,6 +306,7 @@ internal sealed class FancyZones : IDisposable
         // sizing arrow), not from the size changing later: a move resizes the window too when it
         // restores from maximised or snapped, or crosses to a monitor with other scaling.
         if (IsSizingCursor()) return;
+        RefreshMonitors();   // the work area also changes without a display change (auto-hide, another app's bar)
         _dragged = hwnd;
         _zonesShown = false;
         _highlight = new List<int>();
@@ -480,6 +481,7 @@ internal sealed class FancyZones : IDisposable
     private void MoveByIndex(int dir)
     {
         IntPtr hwnd = Native.GetForegroundWindow();
+        RefreshMonitors();
         var mon = hwnd == IntPtr.Zero ? null : MonitorOf(hwnd);
         var layout = mon is null ? null : LayoutFor(mon);
         if (mon is null || layout is null || layout.Zones.Count == 0) return;
@@ -514,14 +516,22 @@ internal sealed class FancyZones : IDisposable
         if (string.IsNullOrEmpty(path)) return false;
         var entries = S.History.Where(h => h.AppPath.Equals(path, StringComparison.OrdinalIgnoreCase)).ToList();
         if (entries.Count == 0) return false;
+        RefreshMonitors();
         var here = MonitorOf(hwnd);
         var entry = entries.FirstOrDefault(e => here is not null && e.Monitor == here.Key)
                     ?? entries.FirstOrDefault(e => _monitors.Any(m => m.Key == e.Monitor));
-        var mon = entry is null ? null : _monitors.FirstOrDefault(m => m.Key == entry.Monitor);
+        var mon = entry is null ? null : MonitorFor(hwnd, entry.Monitor);
         if (entry is null || mon is null || LayoutFor(mon) is null) return false;
         SnapTo(hwnd, mon, entry.Zones, remember: false);
         return true;
     }
+
+    /// <summary>The monitor with this key. Two of the same model share one: then the one the window is on.</summary>
+    private Monitor? MonitorFor(IntPtr hwnd, string key) =>
+        MonitorOf(hwnd) is { } here && here.Key == key ? here : _monitors.FirstOrDefault(m => m.Key == key);
+
+    /// <summary>The window was moved by hand some other way (Grab And Move): it's no longer in a zone.</summary>
+    internal void Forget(IntPtr hwnd) => _snapped.Remove(hwnd);
 
     private void OnDisplayChanged(object? sender, EventArgs e)
     {
@@ -534,7 +544,8 @@ internal sealed class FancyZones : IDisposable
             foreach (var (hwnd, (key, zones)) in _snapped.ToList())
             {
                 if (!Native.IsWindow(hwnd)) { _snapped.Remove(hwnd); continue; }
-                var mon = _monitors.FirstOrDefault(m => m.Key == key);
+                if (Native.IsIconic(hwnd) || Win32.IsZoomed(hwnd)) continue;   // snapping would restore it
+                var mon = MonitorFor(hwnd, key);
                 if (mon is not null) SnapTo(hwnd, mon, zones, remember: false);
             }
         }, DispatcherPriority.Background);

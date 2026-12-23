@@ -110,7 +110,7 @@ internal sealed class CropAndLock : IDisposable
 
     private void Finish()
     {
-        if (!_selecting) return;
+        if (!_selecting || !_dragging) return;   // cancelled, maybe started again since: not this drag's end
         var sel = Selection;
         Cancel();
         if (sel.Width < 8 || sel.Height < 8 || !Native.IsWindow(_target)) return;

@@ -90,6 +90,34 @@ internal static class ToolTests
         tick += 5000;   // released on the lock screen, pressed again later
         Check("a hotkey works again after a release nobody saw", !held.IsRepeat(65) && !held.Release(65));
 
+        const int Down = 0x201, Up = 0x202;   // WM_LBUTTONDOWN, WM_LBUTTONUP
+        var buttons = new Aestoys.Interop.MouseHook.HeldButtons();
+        bool Msg(int msg) => buttons.TakeRelease(msg);
+        bool plain = Msg(Down) | Msg(Up);
+        Msg(Down); buttons.Press(Down);
+        bool ours = Msg(Up);
+        Msg(Down); buttons.Press(Down);   // its release goes unseen (lock screen); then an ordinary click
+        Check("a taken click's release is swallowed, an ordinary click's never", !plain && ours && !Msg(Down) && !Msg(Up));
+
+        var walls = new WallpaperSettings { Enabled = true };
+        bool none = Wallpapers.InUse(walls);
+        walls.Rules.Add(new WallpaperRule { Image = "" });
+        none |= Wallpapers.InUse(walls);
+        walls.Rules.Add(new WallpaperRule { Image = "x.png" });
+        Check("wallpapers are left alone while no picture is chosen", !none && Wallpapers.InUse(walls));
+
+        string locked = Path.Combine(Dir("locksmith"), "held.txt");
+        using (var holder = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("cmd.exe", $"/c ping -n 30 127.0.0.1 > \"{locked}\"") { CreateNoWindow = true, UseShellExecute = false })!)
+        {
+            for (int i = 0; i < 50 && !File.Exists(locked); i++) System.Threading.Thread.Sleep(50);
+            var watch = System.Diagnostics.Stopwatch.StartNew();
+            var users = LocksmithScanner.Find([locked]);
+            string took = $"{watch.ElapsedMilliseconds} ms, {string.Join(", ", users.Select(u => u.Name))}";
+            holder.Kill(entireProcessTree: true);
+            Check("File Locksmith finds who has a file open", users.Any(u => u.Pid == holder.Id && u.Files.Contains(locked)), took);
+            Console.WriteLine("     File Locksmith scan: " + took);
+        }
+
         string quote = Directory.CreateDirectory(Path.Combine(Dir("nss"), "O'Brien @home")).FullName;
         string? safe = NilesoftShell.ScriptPath(quote);
         Check("a path with ' or @ can't break the menu script", NilesoftShell.ScriptPath(@"C:\a b\x.exe") == @"C:\a b\x.exe" && (safe is null || (safe.IndexOfAny(['\'', '@']) < 0 && Directory.Exists(safe))), safe ?? "no short name");

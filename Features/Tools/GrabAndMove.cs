@@ -165,9 +165,14 @@ internal sealed class GrabAndMove
 
     // ------------------------------------------------------------------ mouse
 
+    private MouseHook.HeldButtons _held;   // hook thread: buttons whose press we swallowed
+
     private bool OnMouse(int msg, Native.POINT pt, int wheel, bool injected)
     {
         if (injected) return false;
+        // The press we took is ours to the end: also when the drag ended before the button came up (the
+        // key was let go first, the window closed), or the app would get a lone button-up.
+        bool held = _held.TakeRelease(msg);
         switch (msg)
         {
             case MouseHook.WM_LBUTTONDOWN or MouseHook.WM_RBUTTONDOWN:
@@ -175,6 +180,7 @@ internal sealed class GrabAndMove
                 bool resize = msg == MouseHook.WM_RBUTTONDOWN;
                 if (resize && !S.ResizeWithRightButton) return false;
                 if (!Grab(pt, resize)) return false;
+                _held.Press(msg);
                 _usedModifier = true;
                 return true;
 
@@ -188,10 +194,10 @@ internal sealed class GrabAndMove
                 return false;
 
             case MouseHook.WM_LBUTTONUP or MouseHook.WM_RBUTTONUP:
-                if (_mode == Mode.None) return false;
+                if (_mode == Mode.None) return held;
                 bool rightUp = msg == MouseHook.WM_RBUTTONUP;
                 bool rightMode = _mode is Mode.PendingResize or Mode.Resizing;
-                if (rightUp != rightMode) return false;
+                if (rightUp != rightMode) return held;
                 var was = _mode;
                 EndDrag();
                 if (was is Mode.PendingMove or Mode.PendingResize)
@@ -248,18 +254,22 @@ internal sealed class GrabAndMove
         if (!Native.IsWindow(_target)) { _mode = Mode.None; return; }
         int dx = pt.X - _press.X, dy = pt.Y - _press.Y;
         bool restored = false;
-        if (_mode is Mode.PendingMove or Mode.PendingResize)
+        var mode = _mode;   // the keyboard hook's thread can end the drag at any moment
+        if (mode == Mode.None) return;
+        if (mode is Mode.PendingMove or Mode.PendingResize)
         {
             if (Math.Abs(dx) < Win32.GetSystemMetrics(68 /* SM_CXDRAG */) && Math.Abs(dy) < Win32.GetSystemMetrics(69 /* SM_CYDRAG */)) return;
-            _mode = _mode == Mode.PendingMove ? Mode.Moving : Mode.Resizing;
+            var next = mode == Mode.PendingMove ? Mode.Moving : Mode.Resizing;
+            if (Interlocked.CompareExchange(ref _mode, next, mode) != mode) return;
+            mode = next;
             _events = _applied = 0; _worstHook = _worstApply = 0; _dragStart = Perf.Now;
             IntPtr target = _target;
-            _ui.BeginInvoke(() => Native.SetForegroundWindow(target));
-            if (_mode == Mode.Moving && _wasMaximized) { RestoreForDrag(); restored = true; }
+            _ui.BeginInvoke(() => { Native.SetForegroundWindow(target); App.Zones?.Forget(target); });
+            if (mode == Mode.Moving && _wasMaximized) { RestoreForDrag(); restored = true; }
         }
 
         var r = _startRect;
-        if (_mode == Mode.Moving)
+        if (mode == Mode.Moving)
         {
             Want(new Native.RECT { Left = r.Left + dx, Top = r.Top + dy, Right = r.Right + dx, Bottom = r.Bottom + dy }, SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOSIZE, restored);
             return;

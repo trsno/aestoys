@@ -225,12 +225,12 @@ internal sealed class LocksmithWindow : FluentWindow
             end.IsEnabled = false;
             if (force)
             {
-                await Task.Run(() => Kill(p.Pid));
+                await Task.Run(() => Kill(p));
                 Scan();
                 return;
             }
             endText.Text = "Closing…";
-            var outcome = await Task.Run(() => AskToClose(p.Pid));
+            var outcome = await Task.Run(() => AskToClose(p));
             if (outcome == CloseOutcome.Closed) { Scan(); return; }
             // Still running: offer Force end as a separate, deliberate click.
             force = true;
@@ -282,10 +282,19 @@ internal sealed class LocksmithWindow : FluentWindow
         catch { return null; }
     }
 
-    private static void Kill(int pid)
+    private static void Kill(LockingProcess target)
     {
-        try { using var p = Process.GetProcessById(pid); p.Kill(); p.WaitForExit(3000); }
-        catch (Exception e) { App.Log($"locksmith: end {pid}: {e.Message}"); }
+        try { using var p = Process.GetProcessById(target.Pid); if (IsStill(p, target)) { p.Kill(); p.WaitForExit(3000); } }
+        catch (Exception e) { App.Log($"locksmith: end {target.Pid}: {e.Message}"); }
+    }
+
+    /// <summary>False if the app has closed since the scan and Windows gave its number to another one.</summary>
+    private static bool IsStill(Process p, LockingProcess target) => target.Name == $"PID {target.Pid}" || p.ProcessName == target.Name;
+
+    private static bool IsGone(LockingProcess target)
+    {
+        try { using var p = Process.GetProcessById(target.Pid); return !IsStill(p, target); }
+        catch (Exception e) { return e is ArgumentException or InvalidOperationException; }   // no such process, or it just ended
     }
 
     private enum CloseOutcome { Closed, StillRunning, NoWindow }
@@ -303,8 +312,10 @@ internal sealed class LocksmithWindow : FluentWindow
     /// Asks the app to close the way clicking its X does (WM_CLOSE to its visible top-level windows),
     /// so it can offer to save. Waits up to 6 s for it to exit.
     /// </summary>
-    private static CloseOutcome AskToClose(int pid)
+    private static CloseOutcome AskToClose(LockingProcess target)
     {
+        int pid = target.Pid;
+        if (IsGone(target)) return CloseOutcome.Closed;
         var windows = new List<IntPtr>();
         EnumWindows((h, _) =>
         {
@@ -334,7 +345,7 @@ internal sealed class LocksmithWindow : FluentWindow
         var result = await LocksmithScannerSnapshot();
         if (result.Count == 0) { Scan(); return; }
         _status.Text = $"Asking {result.Count} app{(result.Count == 1 ? "" : "s")} to close…";
-        var outcomes = await Task.WhenAll(result.Select(p => Task.Run(() => AskToClose(p.Pid))));
+        var outcomes = await Task.WhenAll(result.Select(p => Task.Run(() => AskToClose(p))));
         int left = outcomes.Count(o => o != CloseOutcome.Closed);
         Scan();
         if (left > 0) _pendingNote = $"{left} app{(left == 1 ? "" : "s")} didn't close (no window, or waiting for you to save). Use End task on each to see the Force end option.";

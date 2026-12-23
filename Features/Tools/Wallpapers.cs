@@ -203,7 +203,7 @@ public static class Wallpapers
     public static void Apply(AppSettings settings)
     {
         var s = settings.Tools.Wallpaper;
-        if (!s.Enabled || s.Rules.All(r => string.IsNullOrWhiteSpace(r.Image)))
+        if (!InUse(s))
         {
             Stop();
             if (s.Before is not null) Restore(settings);
@@ -238,9 +238,14 @@ public static class Wallpapers
         _generation++;
     }
 
+    /// <summary>On, with at least one picture: without any, the user's own wallpapers are left alone.</summary>
+    internal static bool InUse(WallpaperSettings s) => s.Enabled && s.Rules.Any(r => !string.IsNullOrWhiteSpace(r.Image));
+
+    private static int _readRetries;
+
     private static void Schedule(AppSettings settings, int delayMs)
     {
-        if (!settings.Tools.Wallpaper.Enabled) return;
+        if (!InUse(settings.Tools.Wallpaper)) return;
         _debounce ??= new DispatcherTimer(DispatcherPriority.Background, Dispatcher.CurrentDispatcher);
         _debounce.Stop();
         _debounce.Interval = TimeSpan.FromMilliseconds(delayMs);
@@ -367,8 +372,10 @@ public static class Wallpapers
             catch (Exception ex) { App.Log("wallpapers: " + ex.Message); return; }
             _drawInfo = $" in {sw.ElapsedMilliseconds} ms";
             // A picture couldn't be read (busy, offline or damaged): as with a missing one, those desktops
-            // keep what they show, and it's tried again next time.
+            // keep what they show. It's tried again a few times, in case the file was only busy or offline.
             missingPictures += plans.RemoveAll(p => failed.Contains(p.File));
+            if (failed.Count == 0) _readRetries = 0;
+            else if (_readRetries++ < 3) Schedule(settings, 30_000);
         }
         else _drawInfo = "";
         if (gen != _generation) return;   // settings changed meanwhile: the newer run takes over

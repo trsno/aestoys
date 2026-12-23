@@ -31,9 +31,12 @@ internal sealed class MouseHook : IDisposable
     {
         private int _mask;
         public void Press(int downMsg) => _mask |= Bit(downMsg);
-        /// <summary>True (and forgotten) if <paramref name="msg"/> releases a button pressed with <see cref="Press"/>.</summary>
+        /// <summary>True (and forgotten) if <paramref name="msg"/> releases a button pressed with <see cref="Press"/>.
+        /// Ask for every message: a new press also forgets an old one whose release nobody saw (lock screen,
+        /// administrator prompt), so that the new press's own release isn't swallowed.</summary>
         public bool TakeRelease(int msg)
         {
+            _mask &= ~Bit(msg);
             int down = msg switch { WM_LBUTTONUP => WM_LBUTTONDOWN, WM_RBUTTONUP => WM_RBUTTONDOWN, WM_MBUTTONUP => WM_MBUTTONDOWN, _ => 0 };
             if (down == 0 || (_mask & Bit(down)) == 0) return false;
             _mask &= ~Bit(down);
