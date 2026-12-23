@@ -106,7 +106,7 @@ namespace FileConverter.ConversionJobs
             // Generate intermediate file path.
             string fileName = Path.GetFileName(this.OutputFilePath);
             string tempPath = Path.GetTempPath();
-            this.intermediateFilePath = PathHelpers.GenerateUniquePath(tempPath + fileName + ".wav");
+            this.intermediateFilePath = ReserveUniquePath(tempPath + fileName + ".wav");
 
             // Sub conversion job (for compression).
             this.compressionConversionJob = ConversionJobFactory.Create(this.ConversionPreset, this.intermediateFilePath);
@@ -179,6 +179,7 @@ namespace FileConverter.ConversionJobs
                 this.compressionConversionJob.State != ConversionState.Failed)
             {
                 this.Progress = this.compressionConversionJob.Progress;
+                Thread.Sleep(40);
             }
 
             if (this.compressionConversionJob.State == ConversionState.Failed)

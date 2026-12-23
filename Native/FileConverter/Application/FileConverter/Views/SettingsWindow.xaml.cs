@@ -309,10 +309,10 @@ namespace FileConverter.Views
                 }
             }
 
-            AbstractTreeNode nodeToDrag = (AbstractTreeNode)args.Data.GetData("DragSource");
-            Debug.Assert(nodeToDrag != null, "nodeToDrag != null");
+            // Null when something else is dragged here, a file from Explorer for example.
+            AbstractTreeNode nodeToDrag = args.Data.GetData("DragSource") as AbstractTreeNode;
 
-            return target != null && this.CheckDropTarget(nodeToDrag, target);
+            return nodeToDrag != null && target != null && this.CheckDropTarget(nodeToDrag, target);
         }
 
         private bool CheckDropTarget(AbstractTreeNode sourceItem, AbstractTreeNode targetItem)

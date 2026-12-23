@@ -48,11 +48,12 @@ namespace FileConverter.ConversionJobs
                 Excel.Worksheet worksheet = sheet as Excel.Worksheet;
                 if (worksheet != null)
                 {
-                    pagesCount = worksheet.PageSetup.Pages.Count;
+                    pagesCount += worksheet.PageSetup.Pages.Count;
                 }
             }
 
-            return pagesCount;
+            // Chart sheets and empty or hidden sheets make this an estimate: the pdf has the real number of pages.
+            return System.Math.Max(1, pagesCount);
         }
 
         protected override void Initialize()
@@ -79,7 +80,7 @@ namespace FileConverter.ConversionJobs
                 // Generate intermediate file path.
                 string fileName = Path.GetFileNameWithoutExtension(this.InputFilePath);
                 string tempPath = Path.GetTempPath();
-                this.intermediateFilePath = PathHelpers.GenerateUniquePath(tempPath + fileName + ".pdf");
+                this.intermediateFilePath = ReserveUniquePath(tempPath + fileName + ".pdf");
 
                 ConversionPreset intermediatePreset = new ConversionPreset("Pdf to image", this.ConversionPreset, "pdf");
                 this.pdf2ImageConversionJob = ConversionJobFactory.Create(intermediatePreset, this.intermediateFilePath);
@@ -136,6 +137,8 @@ namespace FileConverter.ConversionJobs
                     this.ConversionFailed(this.pdf2ImageConversionJob.ErrorMessage);
                     return;
                 }
+
+                this.TakeOutputFilesFrom(this.pdf2ImageConversionJob);
 
                 if (!string.IsNullOrEmpty(this.intermediateFilePath))
                 {

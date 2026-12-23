@@ -204,7 +204,9 @@ namespace FileConverter.ConversionJobs
                     return InputPostConversionAction.None;
                 }
 
-                return this.ConversionPreset.InputPostConversionAction;
+                // A step of another job works on that job's input or on a temporary file: only the job itself may
+                // move or delete the source, once everything is done.
+                return this.isStepOfAnotherJob ? InputPostConversionAction.None : this.ConversionPreset.InputPostConversionAction;
             }
         }
 
@@ -221,7 +223,70 @@ namespace FileConverter.ConversionJobs
             return (conversionFlags & ConversionFlags.CdDriveExtraction) == 0;
         }
 
+        // Every job of a batch is prepared before the first one runs, so "the file doesn't exist yet" isn't enough:
+        // a.png and a.bmp would both get a.jpg. Paths given out are remembered here for the life of the process.
+        private static readonly System.Collections.Generic.HashSet<string> ReservedPaths = new System.Collections.Generic.HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        private bool isStepOfAnotherJob;
+        private bool renameInputOnStart;
+        private bool inputRenamed;
+
+        /// <summary>A path no file and no other job of this process uses.</summary>
+        protected static string ReserveUniquePath(string path)
+        {
+            lock (ReservedPaths)
+            {
+                string[] reserved = new string[ReservedPaths.Count];
+                ReservedPaths.CopyTo(reserved);
+                path = PathHelpers.GenerateUniquePath(path, reserved);
+                ReservedPaths.Add(path);
+                return path;
+            }
+        }
+
+        private static bool TryReservePath(string path)
+        {
+            lock (ReservedPaths)
+            {
+                return ReservedPaths.Add(path);
+            }
+        }
+
+        /// <summary>Adapts the output files to the number of pages the document turned out to have.</summary>
+        protected void SetOutputFilesCount(int count)
+        {
+            string[] paths = this.OutputFilePaths;
+            int previousCount = paths.Length;
+            Array.Resize(ref paths, count);
+            for (int index = previousCount; index < count; index++)
+            {
+                paths[index] = ReserveUniquePath(paths[0]);
+            }
+
+            this.OutputFilePaths = paths;
+        }
+
+        /// <summary>The last step of this job wrote these files.</summary>
+        protected void TakeOutputFilesFrom(ConversionJob step)
+        {
+            this.OutputFilePaths = step.OutputFilePaths;
+        }
+
         public void PrepareConversion(params string[] outputFilePaths)
+        {
+            try
+            {
+                this.PrepareConversionCore(outputFilePaths);
+            }
+            catch (Exception exception)
+            {
+                // One unreadable file must not take the whole batch down.
+                Debug.Log(exception.ToString());
+                this.ConversionFailed(Properties.Resources.ErrorDuringJobInitialization);
+            }
+        }
+
+        private void PrepareConversionCore(string[] outputFilePaths)
         {
             if (this.ConversionPreset == null)
             {
@@ -231,7 +296,7 @@ namespace FileConverter.ConversionJobs
             this.InputFilePath = this.initialInputPath;
 
             string extension = System.IO.Path.GetExtension(this.initialInputPath);
-            extension = extension.Substring(1, extension.Length - 1);
+            extension = extension.TrimStart('.'); // Empty for a file without extension.
             string extensionCategory = Helpers.GetExtensionCategory(extension);
             if (!Helpers.IsOutputTypeCompatibleWithCategory(this.ConversionPreset.OutputType, extensionCategory))
             {
@@ -240,6 +305,7 @@ namespace FileConverter.ConversionJobs
             }
 
             this.OutputFilePaths = outputFilePaths;
+            this.isStepOfAnotherJob = outputFilePaths.Length > 0;
             if (this.OutputFilePaths.Length == 0)
             {
                 int outputFilesCount = this.GetOutputFilesCount();
@@ -263,16 +329,19 @@ namespace FileConverter.ConversionJobs
                     return;
                 }
 
+                bool replaceInput = false;
                 if (path == this.InputFilePath)
                 {
                     // If the input post conversion action is to move or delete the input file, change its name in order to keep the output name intact.
-                    if (this.ConversionPreset.InputPostConversionAction == InputPostConversionAction.MoveInArchiveFolder ||
-                        this.ConversionPreset.InputPostConversionAction == InputPostConversionAction.Delete)
+                    // The file is only renamed when this job starts: a job that never runs must not leave it renamed.
+                    if (this.InputPostConversionAction == InputPostConversionAction.MoveInArchiveFolder ||
+                        this.InputPostConversionAction == InputPostConversionAction.Delete)
                     {
                         string inputExtension = System.IO.Path.GetExtension(this.InputFilePath);
                         string pathWithoutExtension = this.InputFilePath.Substring(0, this.InputFilePath.Length - inputExtension.Length);
-                        this.InputFilePath = PathHelpers.GenerateUniquePath(pathWithoutExtension + "_TEMP" + inputExtension);
-                        System.IO.File.Move(this.initialInputPath, this.InputFilePath);
+                        this.InputFilePath = ReserveUniquePath(pathWithoutExtension + "_TEMP" + inputExtension);
+                        this.renameInputOnStart = true;
+                        replaceInput = true;
                     }
                 }
 
@@ -286,7 +355,10 @@ namespace FileConverter.ConversionJobs
                 // Make the output path valid.
                 try
                 {
-                    path = PathHelpers.GenerateUniquePath(path, this.OutputFilePaths);
+                    if (!replaceInput || !TryReservePath(path))
+                    {
+                        path = ReserveUniquePath(path);
+                    }
                 }
                 catch (Exception exception)
                 {
@@ -348,6 +420,22 @@ namespace FileConverter.ConversionJobs
             this.State = ConversionState.InProgress;
             this.UserState = Properties.Resources.ConversionStateConversion; // Jobs refine this with their own steps.
             
+            if (this.renameInputOnStart)
+            {
+                try
+                {
+                    System.IO.File.Move(this.initialInputPath, this.InputFilePath);
+                    this.inputRenamed = true;
+                }
+                catch (Exception exception)
+                {
+                    // Return before the clean up of a failed job: the output path is still the source file itself.
+                    this.StateFlags = ConversionFlags.None;
+                    this.ConversionFailed(exception.Message);
+                    return;
+                }
+            }
+
             try
             {
                 this.Convert();
@@ -359,22 +447,53 @@ namespace FileConverter.ConversionJobs
 
             this.StateFlags = ConversionFlags.None;
 
+            // Checked before the source can be deleted or archived.
+            if (this.State != ConversionState.Failed && !this.AllOutputFilesExists())
+            {
+                this.ConversionFailed(Properties.Resources.ErrorCantFindOutputFiles);
+            }
+
             if (this.State == ConversionState.Failed)
             {
                 this.OnConversionFailed();
+                this.RestoreInputName();
             }
             else
             {
-                this.OnConversionSucceed();
+                try
+                {
+                    this.OnConversionSucceed();
+                }
+                catch (Exception exception)
+                {
+                    // The output is there, but the source couldn't be archived or deleted (read-only, in use...).
+                    // Without a final state the queue would wait for this job forever.
+                    Debug.Log(exception.ToString());
+                    this.ConversionFailed(exception.Message);
+                }
             }
 
-            if (this.State == ConversionState.Done && !this.AllOutputFilesExists())
-            {
-                Debug.LogError(Properties.Resources.ErrorCantFindOutputFiles);
-            }
-            else if (this.State == ConversionState.Failed && this.AtLeastOneOutputFilesExists())
+            if (this.State == ConversionState.Failed && this.AtLeastOneOutputFilesExists())
             {
                 Debug.Log(Properties.Resources.ErrorConversionFailedWithOutput);
+            }
+        }
+
+        private void RestoreInputName()
+        {
+            if (!this.inputRenamed)
+            {
+                return;
+            }
+
+            try
+            {
+                System.IO.File.Move(this.InputFilePath, this.initialInputPath);
+                this.inputRenamed = false;
+            }
+            catch (Exception exception)
+            {
+                Debug.Log($"Can't rename '{this.InputFilePath}' back to '{this.initialInputPath}': {exception.Message}");
             }
         }
 

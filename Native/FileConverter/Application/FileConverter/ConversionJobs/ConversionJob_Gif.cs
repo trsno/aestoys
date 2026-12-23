@@ -20,8 +20,8 @@ namespace FileConverter.ConversionJobs
         {
             base.Cancel();
 
-            this.pngConversionJob.Cancel();
-            this.gifConversionJob.Cancel();
+            this.pngConversionJob?.Cancel(); // Only used for images other than png.
+            this.gifConversionJob?.Cancel();
         }
 
         protected override void Initialize()
@@ -44,7 +44,7 @@ namespace FileConverter.ConversionJobs
                 // Generate intermediate file path.
                 string fileName = Path.GetFileName(this.OutputFilePath);
                 string tempPath = Path.GetTempPath();
-                this.intermediateFilePath = PathHelpers.GenerateUniquePath(tempPath + fileName + ".png");
+                this.intermediateFilePath = ReserveUniquePath(tempPath + fileName + ".png");
 
                 // Convert input in png file to send it to ffmpeg for the gif conversion.
                 ConversionPreset intermediatePreset = new ConversionPreset("To compatible image", OutputType.Png, this.ConversionPreset.InputTypes.ToArray());

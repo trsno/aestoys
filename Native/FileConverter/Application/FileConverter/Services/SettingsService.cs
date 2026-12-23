@@ -71,9 +71,16 @@ namespace FileConverter.Services
                 {
                     XmlHelpers.LoadFromFile<Settings>("Settings", FileConverterExtension.PathHelpers.UserSettingsFilePath, out userSettings);
                 }
-                catch (Exception)
+                catch (IOException exception)
                 {
-                    File.Delete(FileConverterExtension.PathHelpers.UserSettingsFilePath);
+                    // In use for a moment, not damaged: leave the user's presets alone.
+                    Debug.LogError($"Fail to read the user settings. {exception.Message}");
+                    return false;
+                }
+                catch (Exception exception)
+                {
+                    Debug.Log($"The user settings are damaged, kept as Settings.user.xml.bak: {exception.Message}");
+                    File.Move(FileConverterExtension.PathHelpers.UserSettingsFilePath, FileConverterExtension.PathHelpers.UserSettingsFilePath + ".bak", true);
                 }
 
                 if (userSettings != null)
@@ -200,11 +207,17 @@ namespace FileConverter.Services
             settings.Clean();
 
             // Save the settings in a temporary files (we'll write the settings file when we'll succeed to write the registry keys).
-            XmlHelpers.SaveToFile("Settings", this.UserSettingsTemporaryFilePath, settings);
-
-            // Copy temporary settings file to the real settings file.
-            File.Copy(this.UserSettingsTemporaryFilePath, FileConverterExtension.PathHelpers.UserSettingsFilePath, true);
-            File.Delete(this.UserSettingsTemporaryFilePath);
+            // Not through FileConverter.XmlHelpers: it hides a failure, and half a file would then replace the good settings.
+            try
+            {
+                FileConverterExtension.XmlHelpers.SaveToFile("Settings", this.UserSettingsTemporaryFilePath, settings);
+                File.Move(this.UserSettingsTemporaryFilePath, FileConverterExtension.PathHelpers.UserSettingsFilePath, true);
+            }
+            catch (Exception exception)
+            {
+                Debug.LogError($"Fail to save the settings, the previous ones are kept. {exception.GetBaseException().Message}");
+                return false;
+            }
 
             return true;
         }

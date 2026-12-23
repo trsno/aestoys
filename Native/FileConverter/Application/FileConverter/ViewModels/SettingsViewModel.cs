@@ -483,6 +483,13 @@ namespace FileConverter.ViewModels
             ISettingsService settingsService = Ioc.Default.GetRequiredService<ISettingsService>();
             settingsService.RevertSettings();
 
+            // The view model is a singleton: without this it would keep editing the old object next time, and Save writes the new one.
+            if (settingsService.Settings != null)
+            {
+                this.Settings = settingsService.Settings;
+                this.InitializePresetFolders();
+            }
+
             INavigationService navigationService = Ioc.Default.GetRequiredService<INavigationService>();
             navigationService.Close(Pages.Settings, args != null);
         }
@@ -615,6 +622,7 @@ namespace FileConverter.ViewModels
             if (this.SelectedPreset != null && duplicate)
             {
                 newPreset = new ConversionPreset(presetName, this.SelectedPreset.Preset);
+                newPreset.InputPostConversionAction = this.SelectedPreset.Preset.InputPostConversionAction;
             }
             else
             {
@@ -658,7 +666,15 @@ namespace FileConverter.ViewModels
                 }
 
                 List<ConversionPreset> presetsToImport = new List<ConversionPreset>();
-                XmlHelpers.LoadFromFile("Presets", openFileDialog.FileName, out presetsToImport);
+                try
+                {
+                    XmlHelpers.LoadFromFile("Presets", openFileDialog.FileName, out presetsToImport);
+                }
+                catch (Exception exception)
+                {
+                    Diagnostics.Debug.LogError($"Can't import '{openFileDialog.FileName}': {exception.GetBaseException().Message}");
+                    return;
+                }
 
                 // Add imported preset to preset tree.
                 bool itemSelected = false;

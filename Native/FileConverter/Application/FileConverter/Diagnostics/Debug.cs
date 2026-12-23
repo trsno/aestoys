@@ -33,7 +33,14 @@ namespace FileConverter.Diagnostics
                 DateTime creationTime = Directory.GetCreationTime(directory);
                 if (creationTime < expirationDate)
                 {
-                    Directory.Delete(directory, true);
+                    try
+                    {
+                        Directory.Delete(directory, true);
+                    }
+                    catch (Exception)
+                    {
+                        // Its log files are open: a window left open since yesterday.
+                    }
                 }
             }
 

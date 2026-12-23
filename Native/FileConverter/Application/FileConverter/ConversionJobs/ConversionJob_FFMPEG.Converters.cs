@@ -237,7 +237,7 @@ namespace FileConverter.ConversionJobs
             switch (encoding)
             {
                 case EncodingMode.Wav8:
-                    return "pcm_s8le";
+                    return "pcm_u8";
 
                 case EncodingMode.Wav16:
                     return "pcm_s16le";

@@ -197,7 +197,7 @@ namespace FileConverter.ConversionJobs
                         // http://blog.pkh.me/p/21-high-quality-gif-with-ffmpeg.html
                         string fileName = Path.GetFileName(this.InputFilePath);
                         string tempPath = Path.GetTempPath();
-                        string paletteFilePath = PathHelpers.GenerateUniquePath(tempPath + fileName + " - palette.png");
+                        string paletteFilePath = ReserveUniquePath(tempPath + fileName + " - palette.png");
 
                         string transformArgs = ConversionJob_FFMPEG.ComputeTransformArgs(this.ConversionPreset);
 
@@ -761,8 +761,21 @@ namespace FileConverter.ConversionJobs
                 }
             }
 
+            // Indented lines describe the file (its title could be "Error 404"); ffmpeg's messages are never indented.
+            if (char.IsWhiteSpace(input[0]))
+            {
+                return string.Empty;
+            }
+
             // Remove file names from log to avoid false negative when some words like 'Error' are in file name (github issue #247).
             string inputWithoutFileNames = input.Replace(this.InputFilePath, string.Empty).Replace(this.OutputFilePath, string.Empty);
+            foreach (FFMpegPass pass in this.ffmpegArgumentStringByPass)
+            {
+                if (!string.IsNullOrEmpty(pass.FileToDelete))
+                {
+                    inputWithoutFileNames = inputWithoutFileNames.Replace(pass.FileToDelete, string.Empty);
+                }
+            }
 
             if (inputWithoutFileNames.Contains("Exiting.") || inputWithoutFileNames.Contains("Error") || inputWithoutFileNames.Contains("Unsupported dimensions") || inputWithoutFileNames.Contains("No such file or directory"))
             {

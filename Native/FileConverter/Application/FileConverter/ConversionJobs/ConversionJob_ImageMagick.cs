@@ -192,7 +192,9 @@ namespace FileConverter.ConversionJobs
             // Pages are rendered by the bundled Ghostscript, one image file per page: Magick.NET's PDF reader returned only
             // the first page, and it kept every page of the document in memory at once.
             float dpi = BaseDpiForPdfConversion;
-            float scaleFactor = this.ConversionPreset.GetSettingsValue<float>(ConversionPreset.ConversionSettingKeys.ImageScale);
+            float scaleFactor = this.ConversionPreset.IsRelevantSetting(ConversionPreset.ConversionSettingKeys.ImageScale)
+                ? this.ConversionPreset.GetSettingsValue<float>(ConversionPreset.ConversionSettingKeys.ImageScale)
+                : 1f; // Pdf presets have no scale; 0 would ask Ghostscript for 0 dpi.
             if (Math.Abs(scaleFactor - 1f) >= 0.005f)
             {
                 Debug.Log($"Apply scale factor: {scaleFactor * 100}%.");
@@ -225,9 +227,17 @@ namespace FileConverter.ConversionJobs
                 if (pages.Length != this.OutputFilePaths.Length)
                 {
                     Debug.Log($"Warning: {pages.Length} pages rendered, {this.OutputFilePaths.Length} expected.");
+                    if (this.ghostscriptFailed)
+                    {
+                        // It stopped on the way (disk full, damaged page): not a finished conversion.
+                        throw new Exception($"{Properties.Resources.ErrorCantReadPdf} ({pages.Length}/{this.OutputFilePaths.Length})");
+                    }
+
+                    // The number of pages was only an estimate (Office documents, a pdf that couldn't be counted).
+                    this.SetOutputFilesCount(pages.Length);
                 }
 
-                int count = Math.Min(pages.Length, this.OutputFilePaths.Length);
+                int count = pages.Length;
                 this.pageCount = count;
                 this.UserState = Properties.Resources.ConversionStateConversion;
 
@@ -321,6 +331,8 @@ namespace FileConverter.ConversionJobs
             }
         }
 
+        private bool ghostscriptFailed;
+
         private bool RenderPdfPages(string pdfPath, string outputFolder, float dpi)
         {
             var arguments = new List<string>
@@ -397,6 +409,7 @@ namespace FileConverter.ConversionJobs
                     return false;
                 }
 
+                this.ghostscriptFailed = process.ExitCode != 0;
                 if (process.ExitCode != 0)
                 {
                     Debug.Log($"Ghostscript failed ({process.ExitCode}): {errors}");
@@ -417,6 +430,9 @@ namespace FileConverter.ConversionJobs
         private void ConvertImage(MagickImage image, bool ignoreScale = false)
         {
             image.Progress += this.Image_Progress;
+
+            // Turn the pixels as the camera's orientation tag says: bmp and pdf can't hold the tag.
+            image.AutoOrient();
 
             if (!ignoreScale && this.ConversionPreset.IsRelevantSetting(ConversionPreset.ConversionSettingKeys.ImageScale))
             {

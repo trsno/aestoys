@@ -35,7 +35,7 @@ namespace FileConverter.ConversionJobs
             // Generate intermediate file path.
             string fileName = Path.GetFileName(this.OutputFilePath);
             string tempPath = Path.GetTempPath();
-            this.intermediateFilePath = PathHelpers.GenerateUniquePath(tempPath + fileName + ".png");
+            this.intermediateFilePath = ReserveUniquePath(tempPath + fileName + ".png");
 
             // Convert input in png file to send it to ffmpeg for the ico conversion.
             ConversionPreset intermediatePreset = new ConversionPreset("To compatible image", OutputType.Png, this.ConversionPreset.InputTypes.ToArray());
