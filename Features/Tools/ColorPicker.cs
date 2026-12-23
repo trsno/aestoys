@@ -137,8 +137,7 @@ internal sealed class ColorPicker : IDisposable
     {
         AddToHistory(c);
         string text = Format(c, S.CopiedFormat);
-        ClipboardText.SetText(text);
-        Toast.Show($"Copied {text}");
+        Toast.Show(ClipboardText.SetText(text) ? $"Copied {text}" : "Couldn't copy: the clipboard is in use");
     }
 
     public void OpenEditor()
@@ -365,12 +364,14 @@ internal sealed class ColorPicker : IDisposable
 /// <summary>Clipboard helper that retries briefly, since another app may have the clipboard open.</summary>
 internal static class ClipboardText
 {
-    public static void SetText(string text)
+    /// <summary>False if another app kept the clipboard open all along: the text is not on it then.</summary>
+    public static bool SetText(string text)
     {
         for (int i = 0; i < 10; i++)
         {
-            try { System.Windows.Clipboard.SetDataObject(text, true); return; }
+            try { System.Windows.Clipboard.SetDataObject(text, true); return true; }
             catch { System.Threading.Thread.Sleep(30); }
         }
+        return false;
     }
 }

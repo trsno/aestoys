@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- A plain console program: no test framework, exit code = number of failures. See README, "Tests". -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>
+    <PlatformTarget>x64</PlatformTarget>
+    <UseWPF>true</UseWPF>
+    <UseWindowsForms>true</UseWindowsForms>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <Nullable>annotations</Nullable>
+    <StartupObject>Aestoys.Tests.Program</StartupObject>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\aestoys.csproj" />
+    <ProjectReference Include="..\..\ShellExt\aestoys.ShellExt.csproj" />
+    <ProjectReference Include="..\..\Native\FileConverter\Application\FileConverter\FileConverter.csproj" />
+  </ItemGroup>
+</Project>

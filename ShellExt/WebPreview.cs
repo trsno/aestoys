@@ -50,11 +50,11 @@ public abstract class WebPreviewBase : PreviewHandlerBase
         view.Disposed += (_, _) => { try { File.Delete(file); } catch { } };   // don't leave a copy of the user's file behind
         // COM calls us on the preview host's UI thread; make async continuations come back to it.
         if (SynchronizationContext.Current is null) SynchronizationContext.SetSynchronizationContext(new WindowsFormsSynchronizationContext());
-        Start(view, file);
+        Start(view, file, Fore);
         return view;
     }
 
-    private static async void Start(WebView2 view, string file)
+    private static async void Start(WebView2 view, string file, Color fore)
     {
         try
         {
@@ -80,7 +80,20 @@ public abstract class WebPreviewBase : PreviewHandlerBase
             view.CoreWebView2.NewWindowRequested += (_, e) => e.Handled = true;
             view.CoreWebView2.Navigate(start);
         }
-        catch { }
+        catch (Exception e)
+        {
+            // Most likely the WebView2 runtime is missing or broken: say so instead of staying blank.
+            if (view.IsDisposed || view.Parent is { IsDisposed: true }) return;
+            try
+            {
+                view.Controls.Add(new Label
+                {
+                    Text = "This file can't be previewed: " + e.Message, Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleCenter,
+                    BackColor = view.DefaultBackgroundColor, ForeColor = fore, Font = new Font("Segoe UI", 10f),
+                });
+            }
+            catch { }
+        }
     }
 }
 

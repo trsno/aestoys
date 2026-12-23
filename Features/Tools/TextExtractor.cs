@@ -234,7 +234,12 @@ internal sealed class TextExtractor : IDisposable
 
         // What was read stays out of the log: the demo reads whatever is on screen.
         if (demo) App.Log($"text extractor demo: {area} -> [{engine}] {text.Length} characters, {(text.Length == 0 ? 0 : text.Split('\n').Length)} lines");
-        else ClipboardText.SetText(text);
+        else if (!ClipboardText.SetText(text))
+        {
+            if (S.Sounds) Log("not copied", UiSounds.Nothing());
+            _indicator.Show(anchor, "Couldn't copy", Indicator.Kind.Failed, "The clipboard is in use by another app");
+            return;
+        }
         if (S.Sounds) Log("done", UiSounds.Done());
         int lines = text.Split('\n').Length;
         string what = lines > 1 ? $"{lines} lines" : text.Length <= 24 ? $"“{text}”" : $"{text.Length} characters";

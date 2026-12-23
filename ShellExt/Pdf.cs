@@ -55,20 +55,20 @@ public sealed class PdfThumbnail : ThumbnailBase
 public sealed class PdfPreview : PreviewHandlerBase, IInitializeWithStream
 {
     public const string Clsid = "6a9c3f0e-5b1d-4c8e-9f2a-7d4e1b3c5a09";
-    private const int MaxPages = 30;
+    private const int MaxPages = 30, PageWidth = 1100;
     protected override int MaxBytes => 256 << 20;
 
     protected override Control CreatePreview()
     {
         var doc = PdfRender.Open(Data);
-        var pages = new List<Bitmap>();
-        uint count = Math.Min(doc.PageCount, (uint)MaxPages);
-        for (uint i = 0; i < count; i++)
+        int count = (int)Math.Min(doc.PageCount, (uint)MaxPages);
+        var sizes = new List<Size>();
+        for (int i = 0; i < count; i++)
         {
-            using var bmp = PdfRender.Page(doc, i, 1100);
-            pages.Add(Bitmaps.FromSkia(bmp));
+            using var page = doc.GetPage((uint)i);
+            sizes.Add(new Size(PageWidth, page.Size.Width > 0 ? Math.Max(1, (int)(PageWidth * page.Size.Height / page.Size.Width)) : PageWidth));
         }
-        var view = new PagesView(pages, Back, upscale: true);
+        var view = new PagesView(sizes, i => { using var bmp = PdfRender.Page(doc, (uint)i, PageWidth); return Bitmaps.FromSkia(bmp); }, Back, upscale: true);
         if (doc.PageCount <= MaxPages) return view;
         var panel = new Panel { BackColor = Back };
         var note = new Label { Text = $"Showing the first {MaxPages} of {doc.PageCount} pages", Dock = DockStyle.Top, Height = 26, TextAlign = ContentAlignment.MiddleCenter, ForeColor = Fore, BackColor = Back, Font = new Font("Segoe UI", 9f) };

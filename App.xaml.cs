@@ -313,6 +313,8 @@ public partial class App : Application
             Grab?.Demo(parts[0].Length > 0 ? parts[0] : "WINDOW 1", parts.Length > 1 && int.TryParse(parts[1], out int hz) ? hz : 1000, modes, parts.Length > 3 && parts[3] == "resize");
         });
         CreateTray();
+        if (Settings.NotLoaded)
+            Notify("aestoys", "Your settings file is in use by another program, so aestoys started with default settings. Nothing is lost: exit aestoys and start it again.");
 
         int page = Array.FindIndex(e.Args, a => a.Equals("--page", StringComparison.OrdinalIgnoreCase));
         if (page >= 0 && page + 1 < e.Args.Length) StartPage = e.Args[page + 1];

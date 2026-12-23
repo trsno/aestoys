@@ -136,7 +136,7 @@ internal sealed class CompactExplorer : IDisposable
             var until = DateTime.UtcNow.AddSeconds(5);
             while (_running && DateTime.UtcNow < until)
             {
-                if (RunInjector(args, logFailure: false)) return;
+                if (RunInjector(args, out _, logFailure: false)) return;
                 System.Threading.Thread.Sleep(50);
             }
             // Not yet: the show-time attempts (and their retries) take over.
@@ -169,14 +169,17 @@ internal sealed class CompactExplorer : IDisposable
         string args = $"--data \"{DataDir}\" " + string.Join(" ", due.Select(p => $"--pid {p}"));
         Task.Run(() =>
         {
-            if (RunInjector(args)) { _failures = 0; return; }
+            RunInjector(args, out var attached);
+            if (attached.Count > 0) _failures = 0;
+            var failed = due.Where(p => !attached.Contains(p)).ToArray();
+            if (failed.Length == 0) return;
             // Usually the symbol server being busy (it answers 503 now and then): try again later.
             if (++_failures > 6) return;
             var delay = TimeSpan.FromSeconds(20 * _failures);
             System.Windows.Application.Current?.Dispatcher.BeginInvoke(() =>
             {
                 if (!_running) return;
-                foreach (var pid in due) Enqueue(pid, delay);
+                foreach (var pid in failed) Enqueue(pid, delay);
             });
         });
     }
@@ -184,8 +187,9 @@ internal sealed class CompactExplorer : IDisposable
     private int _failures;
 
     /// <summary>Runs the injector; true when it attached to at least one process.</summary>
-    private static bool RunInjector(string args, bool logFailure = true)
+    private static bool RunInjector(string args, out HashSet<uint> attached, bool logFailure = true)
     {
+        attached = new();
         try
         {
             using var p = Process.Start(new ProcessStartInfo(Injector, args)
@@ -204,6 +208,7 @@ internal sealed class CompactExplorer : IDisposable
             string output = Task.WaitAll([stdout, stderr], 5000) ? stdout.Result + stderr.Result : "";
             if (timedOut) output += "timed out\n";
             bool ok = p.HasExited && p.ExitCode == 0;
+            attached = AttachedPids(output);
             if (ok || logFailure)
             {
                 Directory.CreateDirectory(Path.Combine(DataDir, "logs"));
@@ -215,6 +220,11 @@ internal sealed class CompactExplorer : IDisposable
         }
         catch (Exception e) { App.Log("compact explorer: injector failed: " + e.Message); return false; }
     }
+
+    /// <summary>The injector succeeds when any process did; its "pid N: ..." lines say which.</summary>
+    internal static HashSet<uint> AttachedPids(string output) =>
+        System.Text.RegularExpressions.Regex.Matches(output, @"^pid (\d+): (?:already attached|[1-9]\d* connection\(s\))", System.Text.RegularExpressions.RegexOptions.Multiline)
+            .Select(m => uint.Parse(m.Groups[1].Value)).ToHashSet();
 
     private const string HomeKey = @"Software\Classes\CLSID\{f874310e-b6b7-47dc-bc84-b9e6b38f5903}";
     private const string PinnedValue = "System.IsPinnedToNameSpaceTree";

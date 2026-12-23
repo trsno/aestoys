@@ -103,9 +103,18 @@ public sealed class AppSettings
     public bool StartWithWindows { get; set; } = false;
     public bool RunAsAdmin { get; set; } = false;
 
-    internal static readonly string Dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "aestoys");
+    internal static readonly string Dir = 
+        Environment.GetEnvironmentVariable("AESTOYS_DATA") is { Length: > 0 } test ? test   // tests keep away from the real settings
+        : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "aestoys");
     private static readonly string FilePath = Path.Combine(Dir, "settings.json");
     private static readonly JsonSerializerOptions Json = new() { WriteIndented = true, Converters = { new JsonStringEnumConverter() } };
+
+    /// <summary>The settings file is there but couldn't be opened, so these are only defaults. They are never
+    /// saved over it, nor used to clean up files the real settings may need.</summary>
+    internal bool NotLoaded { get; private set; }
+
+    /// <summary>Defaults because the file couldn't be opened or was damaged: don't clean up what the real ones may need.</summary>
+    internal bool LoadFailed { get; private set; }
 
     public static AppSettings Load()
     {
@@ -114,11 +123,17 @@ public sealed class AppSettings
             if (File.Exists(FilePath))
                 return JsonSerializer.Deserialize<AppSettings>(ReadWithRetry(), Json) ?? new AppSettings();
         }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            App.Log($"settings: {FilePath} can't be opened ({e.Message}); using defaults, and nothing is saved until aestoys restarts");
+            return new AppSettings { NotLoaded = true, LoadFailed = true };
+        }
         catch (Exception e)
         {
             // Corrupt file: fall back to defaults, but keep it, since the next save would overwrite it.
             try { File.Copy(FilePath, FilePath + ".corrupt", overwrite: true); } catch { }
             App.Log($"settings: couldn't read {FilePath} ({e.Message}); using defaults, copy kept as .corrupt");
+            return new AppSettings { LoadFailed = true };
         }
         return new AppSettings();
     }
@@ -136,6 +151,7 @@ public sealed class AppSettings
 
     public void Save()
     {
+        if (NotLoaded) { App.Log("settings: not saved, the settings file couldn't be read when aestoys started"); return; }
         try
         {
             Directory.CreateDirectory(Dir);

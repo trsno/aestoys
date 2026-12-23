@@ -105,9 +105,10 @@ public static class FileConverterTool
     /// <summary>
     /// Downloads the latest ffmpeg.exe into fileconverter\ when it's missing or older. The package is
     /// checked against the SHA-256 GitHub lists for it before anything is replaced. A running conversion keeps the
-    /// old copy (renamed aside), the next one gets the new one. Returns a line for the user.
+    /// old copy (renamed aside), the next one gets the new one. Returns a line for the user; with
+    /// <paramref name="notify"/> off, showing it is up to the caller.
     /// </summary>
-    public static async System.Threading.Tasks.Task<string> UpdateFfmpegAsync(AppSettings settings, bool quiet)
+    public static async System.Threading.Tasks.Task<string> UpdateFfmpegAsync(AppSettings settings, bool quiet, bool notify = true)
     {
         if (System.Threading.Interlocked.Exchange(ref _ffmpegBusy, 1) != 0) return "ffmpeg is already being downloaded.";
         string tmpZip = Path.Combine(Folder, "ffmpeg.download.zip"), tmpExe = Ffmpeg + ".new";
@@ -158,13 +159,13 @@ public static class FileConverterTool
             File.WriteAllText(FfmpegVersionFile, latest);
             App.Log($"file converter: ffmpeg {have ?? "(none)"} -> {latest}");
             string msg = have is null ? $"ffmpeg {latest} downloaded." : $"ffmpeg updated from {have} to {latest}.";
-            if (!quiet || have is not null) App.Notify("File Converter", msg);
+            if (notify && (!quiet || have is not null)) App.Notify("File Converter", msg);
             return msg;
         }
         catch (Exception ex)
         {
             App.Log("file converter: ffmpeg download: " + ex.Message);
-            if (!quiet) App.Notify("File Converter", "Couldn't download ffmpeg: " + ex.Message);
+            if (notify && !quiet) App.Notify("File Converter", "Couldn't download ffmpeg: " + ex.Message);
             return "Couldn't download ffmpeg: " + ex.Message;
         }
         finally

@@ -286,7 +286,7 @@ public abstract class ToolsPage : Page
                 ffBtn.Click += async (_, _) =>
                 {
                     ffBtn.IsEnabled = false; ffBtn.Content = "Downloading…";
-                    string r = await Features.Tools.FileConverterTool.UpdateFfmpegAsync(App.Settings, quiet: true);
+                    string r = await Features.Tools.FileConverterTool.UpdateFfmpegAsync(App.Settings, quiet: true, notify: false);
                     App.Notify("File Converter", r);
                     ffBtn.Content = "Update ffmpeg"; ffBtn.IsEnabled = true;
                     if (ffRow.Children.OfType<TextBlock>().FirstOrDefault() is { } t) t.Text = FfLabel();

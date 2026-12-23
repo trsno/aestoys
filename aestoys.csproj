@@ -26,6 +26,7 @@
 
   <ItemGroup>
     <Resource Include="Assets\app.ico" />
+    <InternalsVisibleTo Include="aestoys.Tests" />
   </ItemGroup>
 
   <ItemGroup>
@@ -44,6 +45,8 @@
     <Compile Remove="ShellExt\**" />
     <!-- Native code (Rust, C++) has its own builds; Nilesoft Shell's tree also holds a small C# tool. -->
     <Compile Remove="Native\**" />
+    <Compile Remove="tests\**" />
+    <None Remove="tests\**" />
     <None Remove="ShellExt\**" />
     <Page Remove="ShellExt\**;Native\**" />
     <EmbeddedResource Remove="Native\**" />

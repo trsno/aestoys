@@ -57,8 +57,26 @@ Settings are stored in `%AppData%\aestoys\settings.json`.
 
 ## Build
 
+To check that everything compiles (nothing is installed or published):
+
 ```powershell
-dotnet publish -c Release -r win-x64 --self-contained false -p:PublishSingleFile=true -o C:\warez\aestoys
+dotnet build aestoys.csproj -c Release
+dotnet build ShellExt\aestoys.ShellExt.csproj -c Release
+dotnet build Native\FileConverter\Application\FileConverter\FileConverter.csproj -c Release
+```
+
+### Tests
+
+```powershell
+dotnet run --project tests\aestoys.Tests
+```
+
+A console program without a test framework; its exit code is the number of failed checks. It uses its own settings, clipboard and preset folders (`AESTOYS_DATA` and `FILECONVERTER_DATA`), never yours. The File Converter checks need an `ffmpeg.exe`: the one in `C:\Warez\aestoys\fileconverter` is used, or set `AESTOYS_FFMPEG`; without one they are skipped. Add `-- --office` to also convert a workbook with a hidden Excel.
+
+### Publish
+
+```powershell
+dotnet publish aestoys.csproj -c Release -r win-x64 --self-contained false -p:PublishSingleFile=true -o C:\warez\aestoys
 ```
 
 Running it requires the .NET 10 Desktop Runtime. Keep `VirtualDesktopAccessor.dll` next to `aestoys.exe`.

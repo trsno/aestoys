@@ -169,9 +169,9 @@ internal sealed class ColorEditorWindow : FluentWindow
             var copy = new Button { Icon = new SymbolIcon(SymbolRegular.Copy24), ToolTip = "Copy", Appearance = ControlAppearance.Transparent, Padding = new Thickness(8) };
             copy.Click += (_, _) =>
             {
-                ClipboardText.SetText(value);
+                bool copied = ClipboardText.SetText(value);
                 _picker.AddToHistory(_selected);
-                copy.Icon = new SymbolIcon(SymbolRegular.Checkmark24);
+                copy.Icon = new SymbolIcon(copied ? SymbolRegular.Checkmark24 : SymbolRegular.Dismiss24);
             };
             Grid.SetColumn(copy, 2);
             card.Children.Add(copy);

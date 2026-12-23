@@ -300,7 +300,7 @@ public static class Wallpapers
     {
         try
         {
-            if (!Directory.Exists(Pictures)) return;
+            if (App.Settings.LoadFailed || !Directory.Exists(Pictures)) return;   // the real rules are unknown
             var used = new HashSet<string>(s.Rules.Select(r => r.Image), StringComparer.OrdinalIgnoreCase);
             lock (_justKept)
             {

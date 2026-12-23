@@ -11,14 +11,34 @@ namespace Aestoys.ShellExt;
 /// <summary>Scrollable column of images (PDF pages, a picture), each scaled to fit the pane's width.</summary>
 internal sealed class PagesView : ScrollableControl
 {
-    private readonly List<Bitmap> _pages;
+    private readonly Bitmap?[] _pages;
+    private readonly Size[] _sizes;
+    private readonly Func<int, Bitmap>? _load;
+    /// <summary>Pages kept in memory when they are drawn on demand (a PDF page is ~7 MB).</summary>
+    private const int KeepLoaded = 6;
     private readonly bool _upscale;
     private const int Gap = 10;
 
     public PagesView(List<Bitmap> pages, Color back, bool upscale = false)
     {
-        _pages = pages;
+        _pages = pages.ToArray();
+        _sizes = pages.Select(p => p.Size).ToArray();
         _upscale = upscale;
+        Init(back);
+    }
+
+    /// <summary>Pages drawn when they scroll into view, so only their sizes are needed up front.</summary>
+    public PagesView(IEnumerable<Size> sizes, Func<int, Bitmap> load, Color back, bool upscale = false)
+    {
+        _sizes = sizes.ToArray();
+        _pages = new Bitmap?[_sizes.Length];
+        _load = load;
+        _upscale = upscale;
+        Init(back);
+    }
+
+    private void Init(Color back)
+    {
         BackColor = back;
         AutoScroll = true;
         DoubleBuffered = true;
@@ -26,21 +46,37 @@ internal sealed class PagesView : ScrollableControl
         Resize += (_, _) => Layout();
     }
 
+    internal int LoadedPages => _pages.Count(p => p is not null);
+
+    private Bitmap? Page(int index)
+    {
+        if (_pages[index] is { } ready || _load is null) return _pages[index];
+        try { _pages[index] = _load(index); }
+        catch { return null; }   // one damaged page: its place stays empty
+        while (LoadedPages > KeepLoaded)
+        {
+            int far = Enumerable.Range(0, _pages.Length).Where(i => _pages[i] is not null).MaxBy(i => Math.Abs(i - index));
+            _pages[far]!.Dispose();
+            _pages[far] = null;
+        }
+        return _pages[index];
+    }
+
     private int ContentWidth => Math.Max(32, ClientSize.Width - 2 * Gap);
 
-    private Size SizeOf(Bitmap b)
+    private Size SizeOf(Size b)
     {
         double s = (double)ContentWidth / b.Width;
         if (!_upscale) s = Math.Min(1, s);
-        if (_pages.Count == 1) s = Math.Min(s, (double)Math.Max(32, ClientSize.Height - 2 * Gap) / b.Height);   // a single picture fits entirely
+        if (_pages.Length == 1) s = Math.Min(s, (double)Math.Max(32, ClientSize.Height - 2 * Gap) / b.Height);   // a single picture fits entirely
         return new Size(Math.Max(1, (int)(b.Width * s)), Math.Max(1, (int)(b.Height * s)));
     }
 
     private new void Layout()
     {
         int h = Gap;
-        foreach (var p in _pages) h += SizeOf(p).Height + Gap;
-        AutoScrollMinSize = new Size(0, _pages.Count == 1 ? 0 : h);
+        foreach (var p in _sizes) h += SizeOf(p).Height + Gap;
+        AutoScrollMinSize = new Size(0, _pages.Length == 1 ? 0 : h);
         Invalidate();
     }
 
@@ -50,19 +86,19 @@ internal sealed class PagesView : ScrollableControl
         g.InterpolationMode = InterpolationMode.HighQualityBicubic;
         g.PixelOffsetMode = PixelOffsetMode.HighQuality;
         int y = Gap + AutoScrollPosition.Y;
-        foreach (var p in _pages)
+        for (int i = 0; i < _pages.Length; i++)
         {
-            var s = SizeOf(p);
+            var s = SizeOf(_sizes[i]);
             int x = (ClientSize.Width - s.Width) / 2;
-            int top = _pages.Count == 1 ? (ClientSize.Height - s.Height) / 2 : y;
-            if (top + s.Height >= 0 && top <= ClientSize.Height) g.DrawImage(p, new Rectangle(x, top, s.Width, s.Height));
+            int top = _pages.Length == 1 ? (ClientSize.Height - s.Height) / 2 : y;
+            if (top + s.Height >= 0 && top <= ClientSize.Height && Page(i) is { } p) g.DrawImage(p, new Rectangle(x, top, s.Width, s.Height));
             y += s.Height + Gap;
         }
     }
 
     protected override void Dispose(bool disposing)
     {
-        if (disposing) foreach (var p in _pages) p.Dispose();
+        if (disposing) foreach (var p in _pages) p?.Dispose();
         base.Dispose(disposing);
     }
 }
