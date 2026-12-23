@@ -33,13 +33,11 @@ public partial class GeneralPage : Page
         var from = new System.Collections.Generic.List<string>();
         if (t.PowerToysImported) from.Add("PowerToys");
         if (t.Clipboard.DittoImported) from.Add("Ditto");
-        if (t.Transparency.Glass2kImported) from.Add("Glass2k");
-        if (t.EyeRest.EyeRestImported) from.Add("EyeRest");
         var note = new TextBlock
         {
             Text = from.Count > 0
                 ? $"Settings, layouts and history were imported from {(from.Count > 1 ? string.Join(", ", from.GetRange(0, from.Count - 1)) + " and " + from[^1] : from[0])}."
-                : "Run aestoys with --import-powertoys, --import-ditto, --import-glass2k or --import-eyerest once to bring over your old settings.",
+                : "Run aestoys with --import-powertoys or --import-ditto once to bring over your old settings.",
             FontSize = 12, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 4, 0, 8),
         };
         note.SetResourceReference(TextBlock.ForegroundProperty, "TextFillColorSecondaryBrush");
