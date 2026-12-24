@@ -326,6 +326,17 @@ public abstract class ToolsPage : Page
             });
     }
 
+    protected void WaterTool()
+    {
+        Tool(SymbolRegular.Drop24, "Water reminders", "A regular reminder to drink some water (also in the tray menu)",
+            () => T.Water.Enabled, v => T.Water.Enabled = v, body =>
+            {
+                body.Children.Add(Slider("Remind every", 5, 240, () => T.Water.IntervalMinutes, v => T.Water.IntervalMinutes = v, "min"));
+                body.Children.Add(Action("See what it looks like", "Test", () => App.Notify(Features.Tools.WaterReminder.Title, Features.Tools.WaterReminder.Message)));
+                body.Children.Add(Note("If a reminder comes due while the PC is locked, it's shown when you unlock."));
+            });
+    }
+
     protected void CompactExplorerTool()
     {
         Tool(SymbolRegular.Beaker24, "Compact File Explorer", "One-row header: back, forward, up and refresh, then the commands, centred. Tabs, address bar and search are hidden",

@@ -65,11 +65,12 @@ public sealed class CapturePage : ToolsPage
 
 public sealed class AwakePage : ToolsPage
 {
-    public AwakePage() : base("Awake and eye rest", "Keep the PC awake when you need it, and a reminder to rest your eyes.")
+    public AwakePage() : base("Awake and reminders", "Keep the PC awake when you need it, and reminders to rest your eyes and drink water.")
     {
         Section("Power");
         AwakeTool();
         Section("Breaks");
         EyeRestTool();
+        WaterTool();
     }
 }

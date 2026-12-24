@@ -198,6 +198,12 @@ public sealed class EyeRestSettings
     public bool EyeRestImported { get; set; }
 }
 
+public sealed class WaterReminderSettings
+{
+    public bool Enabled { get; set; } = false;
+    public int IntervalMinutes { get; set; } = 60;
+}
+
 /// <summary>File Converter (Features.Tools.FileConverterTool): right-click > Convert, bundled in fileconverter\.</summary>
 public enum WallpaperFit { Fill, Fit, Stretch, Center, Tile }
 
@@ -283,6 +289,7 @@ public sealed class ToolsSettings
     public ClipboardSettings Clipboard { get; set; } = new();
     public WindowTransparencySettings Transparency { get; set; } = new();
     public EyeRestSettings EyeRest { get; set; } = new();
+    public WaterReminderSettings Water { get; set; } = new();
     public ExplorerAddonsSettings ExplorerAddons { get; set; } = new();
     public CompactExplorerSettings CompactExplorer { get; set; } = new();
     public ContextMenuSettings ContextMenu { get; set; } = new();

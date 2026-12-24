@@ -91,6 +91,7 @@ public partial class App : Application
     internal static Features.Clipboard.ClipboardHistory? Clips { get; private set; }
     internal static Features.Tools.WindowTransparency? Glass { get; private set; }
     internal static Features.Tools.EyeRest? Eyes { get; private set; }
+    internal static Features.Tools.WaterReminder? Water { get; private set; }
     internal static Features.Tools.CompactExplorer? CompactExplorer { get; private set; }
     private const string ClipboardEventName = @"Local\aestoys.clipboard";
     private const string DemoTrayMenuEventName = @"Local\aestoys.demo-traymenu";
@@ -279,6 +280,7 @@ public partial class App : Application
             Tool("window transparency", () => Glass = new Features.Tools.WindowTransparency(Settings, Hotkeys));
         }
         Tool("eye rest", () => Eyes = new Features.Tools.EyeRest(Settings));
+        Tool("water reminder", () => Water = new Features.Tools.WaterReminder(Settings));
         Services.InputWake.Attach(Hook, Mouse, Dispatcher);
         ApplyFeatureSettings();
         Services.MemProfile.Mark("feature settings applied");
@@ -354,9 +356,21 @@ public partial class App : Application
             ShowSettings();
     }
 
-    /// <summary>A Windows notification from the tray icon.</summary>
-    internal static void Notify(string title, string text)
+    private static readonly TimeSpan NotifyGap = TimeSpan.FromSeconds(8);
+    private static string _lastNotify = "";
+    private static DateTime _notifyFree;
+
+    /// <summary>A Windows notification from the tray icon. The icon has room for one at a time and a new
+    /// one replaces it, so one with another title waits until the last has been up for a few seconds
+    /// (eye rest and water reminders often come due together).</summary>
+    internal static async void Notify(string title, string text)
     {
+        var now = DateTime.UtcNow;
+        var wait = title == _lastNotify || _notifyFree <= now ? TimeSpan.Zero : _notifyFree - now;
+        if (wait > NotifyGap * 4) wait = NotifyGap * 4;   // the clock was set back
+        _lastNotify = title;
+        _notifyFree = now + wait + NotifyGap;
+        if (wait > TimeSpan.Zero) await System.Threading.Tasks.Task.Delay(wait);
         if (Current is App app && app._tray is { } tray) tray.ShowBalloonTip(10000, title, text, Forms.ToolTipIcon.None);
     }
 
@@ -379,8 +393,13 @@ public partial class App : Application
         var eyes = new Forms.ToolStripMenuItem("Eye rest reminders") { CheckOnClick = true, Name = Toggle }.Icon(Interop.TrayMenuStyle.Eye);
         eyes.Click += (_, _) => { Settings.Tools.EyeRest.Enabled = eyes.Checked; Settings.Save(); ApplyFeatureSettings(); SettingsChangedElsewhere?.Invoke(); };
         menu.Items.Add(eyes);
+        var water = new Forms.ToolStripMenuItem("Water reminders") { CheckOnClick = true, Name = Toggle }.Icon(Interop.TrayMenuStyle.Water);
+        water.Click += (_, _) => { Settings.Tools.Water.Enabled = water.Checked; Settings.Save(); ApplyFeatureSettings(); SettingsChangedElsewhere?.Invoke(); };
+        menu.Items.Add(water);
         menu.Opening += (_, _) =>
         {
+            water.Checked = Settings.Tools.Water.Enabled;
+            water.ToolTipText = Water?.Next is DateTime drink && Settings.Tools.Water.Enabled ? $"Next reminder at {drink:t}" : "";
             eyes.Checked = Settings.Tools.EyeRest.Enabled;
             eyes.ToolTipText = Eyes?.Next is DateTime next && Settings.Tools.EyeRest.Enabled ? $"Next reminder at {next:t}" : "";
         };
@@ -564,6 +583,7 @@ public partial class App : Application
         Clips?.ApplySettings();
         Glass?.ApplySettings();
         Eyes?.ApplySettings();
+        Water?.ApplySettings();
         // Only defaults, because the settings file was in use: don't unregister what the real ones have on.
         if (Settings.NotLoaded) Log("settings not loaded: Explorer menus and add-ons stay as they are");
         else
@@ -684,12 +704,13 @@ public partial class App : Application
         Step("clipboard", () => Clips?.Dispose());
         Step("glass", () => Glass?.Dispose());
         Step("eyes", () => Eyes?.Dispose());
+        Step("water", () => Water?.Dispose());
         Step("compact explorer", () => CompactExplorer?.Dispose());
         Step("awake", () => Awake?.Dispose());
         Step("mouse hook", () => Mouse?.Dispose());
         Step("keyboard hook", () => Hook?.Dispose());
         AltTab = null; Desktops = null; Placement = null; Launcher = null; Hook = null;
-        OnTop = null; Awake = null; Mouse = null; Hotkeys = null; ColorPick = null; Ocr = null; Crop = null; Zones = null; Grab = null; Clips = null; Glass = null; Eyes = null; CompactExplorer = null;
+        OnTop = null; Awake = null; Mouse = null; Hotkeys = null; ColorPick = null; Ocr = null; Crop = null; Zones = null; Grab = null; Clips = null; Glass = null; Eyes = null; Water = null; CompactExplorer = null;
     }
 
     protected override void OnExit(ExitEventArgs e)

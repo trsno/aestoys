@@ -53,7 +53,7 @@
                         <ui:SymbolIcon Symbol="ClipboardTextLtr24" />
                     </ui:NavigationViewItem.Icon>
                 </ui:NavigationViewItem>
-                <ui:NavigationViewItem Content="Awake and eye rest" TargetPageType="{x:Type pages:AwakePage}">
+                <ui:NavigationViewItem Content="Awake and reminders" TargetPageType="{x:Type pages:AwakePage}">
                     <ui:NavigationViewItem.Icon>
                         <ui:SymbolIcon Symbol="WeatherMoon24" />
                     </ui:NavigationViewItem.Icon>

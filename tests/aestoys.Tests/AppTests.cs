@@ -154,6 +154,25 @@ internal static class ToolTests
         EyeRest.ImportEyeRest(imported, ini);
         Check("a setting listed twice in an old file doesn't stop the import", imported.Tools.EyeRest.IntervalMinutes == 25);
 
+        var drinks = new AppSettings();
+        drinks.Tools.Water.Enabled = true;
+        int shown = 0;
+        using (var water = new WaterReminder(drinks, () => shown++))
+        {
+            bool planned = water.Next is DateTime n && Math.Abs((n - DateTime.Now).TotalMinutes - 60) < 1;
+            water.Remind();
+            bool once = shown == 1;
+            water.SetLocked(true); water.Remind(); water.Remind();
+            bool quiet = shown == 1;
+            water.SetLocked(false);
+            bool unlocked = shown == 2;
+            water.SetLocked(true); water.SetLocked(false);
+            Check("a water reminder due while locked is shown once, after unlocking", planned && once && quiet && unlocked && shown == 2, $"{shown} shown");
+            water.SetLocked(true); water.Remind();
+            drinks.Tools.Water.Enabled = false; water.ApplySettings(); water.SetLocked(false);
+            Check("water reminders stop when switched off", shown == 2 && water.Next is null);
+        }
+
         Check("folders any program can change are told apart", Elevation.FolderIsOpen(Dir("open")) && !Elevation.FolderIsOpen(Path.GetDirectoryName(typeof(object).Assembly.Location)!) && !Elevation.FolderIsOpen(Environment.SystemDirectory));
         Check("folders aestoys can write to are told apart", FileConverterTool.CanWrite(Dir("open")) && Directory.GetFileSystemEntries(Dir("open")).Length == 0 && !FileConverterTool.CanWrite(Environment.SystemDirectory));
 

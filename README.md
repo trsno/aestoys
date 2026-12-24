@@ -14,7 +14,7 @@ The sections below follow the pages in the settings window. Every tool can be tu
 | Start and taskbar | Start button launcher |
 | File Explorer | Context menu, File Converter, File Locksmith, previews and thumbnails, Compact File Explorer |
 | Clipboard and capture | Clipboard history, Text Extractor, Color Picker |
-| Awake and eye rest | Awake, Eye rest reminders |
+| Awake and reminders | Awake, Eye rest reminders, Water reminders |
 | Settings | Startup, administrator mode, About |
 
 ### Alt+Tab per monitor
@@ -92,10 +92,11 @@ A one-row header: back, forward, up and refresh, then the commands. Tabs, the ad
 - **Text Extractor (OCR)**: Win+Shift+T freezes the screens; drag around any text and it's copied. Hold Shift when letting go to get one line. It uses Windows' own OCR. Gemini is optional and off by default: with it on, the selected area is sent to Google, using your own API key.
 - **Color Picker**: Win+Shift+C picks a colour from anywhere on screen and copies it in the format you choose.
 
-### Awake and eye rest
+### Awake and reminders
 
 - **Awake**: keeps the PC from sleeping, indefinitely or for a set time chosen from the tray icon's **Keep awake** menu.
 - **Eye rest reminders**: every 20 minutes (adjustable), a reminder to look away from the screen for 20 seconds. Nothing is shown while the PC is locked.
+- **Water reminders**: every 60 minutes (adjustable), a reminder to drink some water. One that comes due while the PC is locked is shown when you unlock.
 
 ### Settings
 - **Run on startup**: uses the HKCU Run key, or a scheduled task with highest privileges when administrator mode is on.
